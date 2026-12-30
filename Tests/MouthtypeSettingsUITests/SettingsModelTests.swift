@@ -8,19 +8,6 @@ import os
 @testable import MouthtypeMac
 
 @MainActor @Suite struct SettingsModelTests {
-    @Test func revealAdvancedTurnsTheSwitchOnAndOpensTheAdvancedPage() throws {
-        let name = TestDefaults.name("SettingsModelReveal")
-        let defaults = try #require(TestDefaults.suite(name))
-        let model = SettingsModel(defaults: defaults)
-        #expect(!model.advancedOptions)
-        model.revealAdvanced(.boostWords)
-        #expect(model.settingsRevealed == .boostWords, "the hint lands on its row")
-        #expect(model.advancedOptions)
-        #expect(model.settingsOpen)
-        #expect(model.modalPage == .advanced)
-        #expect(SettingsModel(defaults: defaults).advancedOptions)
-    }
-
     @Test func healthShowsTheSpeedRowFromASeededSummary() throws {
         FontRegistry.registerBundledFonts()
         let name = TestDefaults.name("SettingsModelSpeed")

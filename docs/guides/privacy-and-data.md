@@ -16,6 +16,7 @@ The data directory is `~/Library/Application Support/Mouthtype`.
 | --- | --- |
 | `mouthtype.sqlite` | Your history. |
 | `audio/` | Recordings, next to the database. |
+| `meetings/audio/` | [Meeting recordings](../MEETINGS.md). They stay until you delete them or clear history. |
 | `dictionary.json` | Your spellings. |
 | `phrases.json` | Your phrases. |
 | `custom-transforms.json` | Your custom transforms. |
@@ -93,7 +94,7 @@ On Home, right-click the take, choose **Delete this take** and confirm on the ro
 
 ## Clearing history
 
-**Settings → Advanced → History and storage → Clear history…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+**Settings → Advanced → History and storage → Clear history…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. It removes every meeting recording too, and is refused while a meeting records. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 

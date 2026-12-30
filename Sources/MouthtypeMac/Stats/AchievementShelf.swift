@@ -197,7 +197,7 @@ private struct AchievementGrid: View {
     }
 }
 
-/// The small NEW pill, on a tile and on the hidden shelf.
+/// The small NEW pill on a tile.
 private struct NewTag: View {
     var body: some View {
         Text("NEW").font(DesignFont.mono(DesignFont.eyebrow).weight(.bold)).tracking(1)
@@ -208,7 +208,7 @@ private struct NewTag: View {
     }
 }
 
-/// The three latest levels beside the high scores. With the shelf hidden it says so and offers to show it.
+/// The three latest levels beside the high scores.
 struct StatsRecentTrophies: View {
     let model: AchievementModel
     let today: String
@@ -225,35 +225,24 @@ struct StatsRecentTrophies: View {
     var body: some View {
         if model.isEnabled, !model.entries.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                if model.isShelfHidden {
-                    StatsHeading("Trophies").padding(.bottom, 6)
-                    HStack(spacing: 8) {
-                        Text("Trophies hidden.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
-                        if model.hasNew { NewTag() }
+                StatsHeading("Trophies · \(model.earnedCount) of \(model.trophies.count)").padding(.bottom, 6)
+                ForEach(Self.latest(model.entries)) { entry in
+                    HStack(spacing: 10) {
+                        TrophyImage(spriteID: entry.id, face: .earned(entry.tier), scale: 1)
+                        Text(entry.name).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Button("Show") { model.setShelfHidden(false) }.buttonStyle(.designSecondary).fixedSize()
-                            .accessibilityLabel("Show trophies").accessibilityIdentifier("stats-show-trophies")
-                    }
-                } else {
-                    StatsHeading("Trophies · \(model.earnedCount) of \(model.trophies.count)").padding(.bottom, 6)
-                    ForEach(Self.latest(model.entries)) { entry in
-                        HStack(spacing: 10) {
-                            TrophyImage(spriteID: entry.id, face: .earned(entry.tier), scale: 1)
-                            Text(entry.name).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                            Text(AchievementTile.levelText(entry, today: today)).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, 4)
-                        .help(entry.copy)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(AchievementTile.accessibilityLabel(AchievementTrophy(level: entry), today: today))
-                    }
-                    if model.earnedCount == 0 {
-                        Text("Nothing yet. Your first take earns one.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
+                        Text(AchievementTile.levelText(entry, today: today)).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.vertical, 4)
+                    .help(entry.copy)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(AchievementTile.accessibilityLabel(AchievementTrophy(level: entry), today: today))
+                }
+                if model.earnedCount == 0 {
+                    Text("Nothing yet. Your first take earns one.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -261,41 +250,41 @@ struct StatsRecentTrophies: View {
     }
 }
 
-/// The whole shelf at the bottom of Stats, one grid, with a control to hide it.
+/// The whole shelf at the bottom of Stats, in one grid.
 struct AchievementShelfCard: View {
     let model: AchievementModel
     let today: String
     /// With no takes yet: the first three tiles and a line, instead of every group.
     var isEmptyState = false
+    /// The expanded shelf has been on screen since its NEW tags were last cleared.
+    @State private var wasSeen = false
+
+    /// How much of the shelf has to be in the window. Small, as the whole shelf is often taller than it.
+    private static let seenFraction = 0.1
 
     var body: some View {
-        // Hidden, the shelf is gone from the page with history; the recent column says so there.
-        if model.isEnabled, !model.entries.isEmpty, isEmptyState || !model.isShelfHidden {
+        if model.isEnabled, !model.entries.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                if !model.isShelfHidden { shelf }
+                StatsHeading("All trophies", size: 16)
+                // Stats builds the whole page at once, so appearing doesn't mean it can be seen.
+                VStack(alignment: .leading, spacing: 0) { shelf }
+                    .onScrollVisibilityChange(threshold: Self.seenFraction) { isVisible in
+                        if isVisible {
+                            wasSeen = true
+                            model.shelfShown()
+                        } else {
+                            leave()
+                        }
+                    }
+                    .onDisappear(perform: leave)
             }
-            .onAppear { model.shelfShown() }
-            .onDisappear { model.shelfSeen() }
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if model.isShelfHidden {
-                Text("Trophies hidden.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
-                if model.hasNew { NewTag() }
-                Spacer(minLength: 8)
-                Button("Show") { model.setShelfHidden(false) }.buttonStyle(.designSecondary).fixedSize()
-                    .accessibilityLabel("Show trophies").accessibilityIdentifier("stats-show-trophies")
-            } else {
-                StatsHeading("All trophies", size: 16)
-                Spacer(minLength: 8)
-                Button("Hide trophies") { model.setShelfHidden(true) }.buttonStyle(HomeQuietButtonStyle()).fixedSize()
-                    .padding(.trailing, -9)
-                    .accessibilityIdentifier("stats-hide-trophies")
-            }
-        }
+    private func leave() {
+        guard wasSeen else { return }
+        wasSeen = false
+        model.shelfSeen()
     }
 
     @ViewBuilder private var shelf: some View {

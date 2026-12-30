@@ -1,0 +1,46 @@
+# Record a meeting
+
+On Mac, Mouthtype can record a call or a meeting and give you a transcript that says who is talking. It records your microphone and everything the Mac plays into one file, and transcribes it on your Mac. Nothing is uploaded.
+
+## Start and stop
+
+1. Choose **Record Meeting…** in Mouthtype's menu.
+2. Read the question and click **Record**. Make sure everyone knows they're being recorded. In some places they have to agree first. Mouthtype asks every time.
+3. A small panel stays on screen with a red dot, the running time and a **Stop** button. It sits at the top right, on every Space and over full-screen apps, and you can drag it somewhere else. The menu bar icon shows the recording too.
+4. Click **Stop**, or choose **Stop Meeting Recording** in the menu.
+
+Only you can start a recording, from the menu. Links, scripts, the local API, MCP and Shortcuts can't.
+
+## The transcript
+
+The recording opens in [Transcribe Audio File](FILE-TRANSCRIPTION.md), where speakers are identified automatically. Your saved **Identify speakers** choice stays as it was. The first time, Mouthtype downloads the 22 MB speaker model. Speakers are labelled "Speaker 1", "Speaker 2" and so on. If the model can't be downloaded or identifying speakers fails, you still get a plain transcript.
+
+Copy or save the transcript before you quit, because that list is cleared when Mouthtype quits. The recording stays.
+
+## Where the recordings are
+
+Recordings are WAV files in `~/Library/Application Support/Mouthtype/meetings/audio/`, named for the date and time they started, like `Meeting 2026-12-29 at 11.05.23.wav`. Choose **Show Meeting Recordings** in the menu to open the folder. The item is there once you have a recording.
+
+A recording stays on your Mac until you delete it. The audio age and size limits don't apply to meetings. Delete the files in that folder, or use **Clear history…**, which removes every meeting recording along with your history.
+
+## Permissions
+
+macOS asks for two:
+
+- **Microphone**, for your voice.
+- **System audio recording**, for what the Mac plays. You can change it under System Settings > Privacy & Security > Screen & System Audio Recording.
+
+If the panel says there's no sound from this Mac while someone is talking, check the second one.
+
+## Headphones help
+
+On speakers, your microphone also picks up the other people, so their words arrive twice and speakers are harder to tell apart. Wear headphones when you can.
+
+## Limits
+
+- A recording stops by itself at 1:59 (one hour and 59 minutes). The panel warns you at 1:50.
+- It also stops if the screen locks, the Mac goes to sleep, you switch users, the microphone changes, no audio arrives or the disk is nearly full. Mouthtype keeps what it recorded and says why it stopped. The Mac doesn't go to sleep on its own while a meeting records.
+- It needs 500 MB of free disk space to start.
+- Everything the Mac plays is recorded, including music and notification sounds. Mouthtype's own sounds are left out.
+- If Mouthtype quits while recording, it saves the file first. If it crashes, the recording is finished the next time it opens.
+- An update doesn't install while a meeting records.

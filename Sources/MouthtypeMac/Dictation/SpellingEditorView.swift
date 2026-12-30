@@ -36,15 +36,7 @@ struct SpellingEditorView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { DeleteUndoBar(undo: undo) }
         .sheet(isPresented: Binding(get: { editor.isEditing }, set: { if !$0 { editor.cancel() } })) {
-            SpellingWordSheet(
-                editor: editor, undo: undo,
-                revealAdvanced: revealAdvanced.map { reveal in
-                    {
-                        // A draft stays until the caller has confirmed discarding it.
-                        if !editor.isDirty { editor.cancel() }
-                        reveal()
-                    }
-                })
+            wordSheet(undo: undo)
         }
         .sheet(isPresented: $editor.showingImport, onDismiss: editor.cancelImport) {
             SpellingImportView(editor: editor)
@@ -58,6 +50,18 @@ struct SpellingEditorView: View {
             undo.dismiss()
             if !editor.isDirty { editor.cancel() }
         }
+    }
+
+    func wordSheet(undo: DeleteUndo) -> SpellingWordSheet {
+        SpellingWordSheet(
+            editor: editor, undo: undo,
+            revealAdvanced: revealAdvanced.map { reveal in
+                {
+                    // A draft stays until the caller has confirmed discarding it.
+                    if !editor.isDirty { editor.cancel() }
+                    reveal()
+                }
+            })
     }
 
     private var locked: Bool { editor.isDirty || editor.loadFailed }

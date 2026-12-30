@@ -296,7 +296,7 @@ import Testing
         extras.distinctApps = 3
         extras.thirdAppDay = "2026-09-30"
         let fixed = extras
-        await stats.achievements.refresh(snapshot: snapshot, now: instant, timeZone: zone) { _ in fixed }
+        await stats.achievements.refresh(snapshot: snapshot, now: instant, timeZone: zone) { fixed }
         return stats
     }
 

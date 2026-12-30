@@ -27,7 +27,6 @@
 | Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn Achievements off in Settings > Mac if the toast gets in the way. |
 | Support links | The menu bar and About panel links were checked in tests, not opened in a live default browser. | They should open GitHub Sponsors and the Donate page in your default browser. |
 | Edit Selection by Voice | Automated tests cover the flow, but it was not run on a device after its final review fixes. | Check the preview before you accept. Nothing changes until you do. |
-| Typing calibration | Scoring is covered by tests, and the Stats card has not been used with VoiceOver. | Your measured speed only affects the time-saved figure. |
 | Speech recognition engine | FluidAudio 0.18.8 was compared with the earlier version on synthetic speech only. | Real recordings, especially long takes, can produce different results. |
 | VoiceOver | Acceptance testing is deferred, including for the redrawn windows. | Controls have accessibility identifiers and render correctly offscreen, but that doesn't show they work with VoiceOver. |
 | Update installation | Other macOS versions and fresh installs aren't verified. | Signed update checks are tested. An update from one release to the next was observed installing and relaunching on one Mac. |

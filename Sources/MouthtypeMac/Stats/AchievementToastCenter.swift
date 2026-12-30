@@ -16,7 +16,6 @@ import Observation
     var statsOpen = false { didSet { if statsOpen != oldValue { poll() } } }
     @ObservationIgnored var isDictationBusy: @MainActor () -> Bool = { false }
     @ObservationIgnored var isEditingSelection: @MainActor () -> Bool = { false }
-    @ObservationIgnored var isCalibrating: @MainActor () -> Bool = { false }
     @ObservationIgnored var reduceMotion: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     @ObservationIgnored var playCue: @MainActor () -> Void = {}
     @ObservationIgnored var announce: @MainActor (String) -> Void = AchievementToastCenter.postAnnouncement
@@ -78,7 +77,7 @@ import Observation
     var context: AchievementToastContext {
         AchievementToastContext(
             now: clock(), windowIsKey: windowIsKey, dictationBusy: isDictationBusy(), editingSelection: isEditingSelection(),
-            calibrating: isCalibrating(), statsOpen: statsOpen,
+            statsOpen: statsOpen,
             reduceMotion: reduceMotion(), soundsEnabled: SoundPreference.isEnabled(store.defaults))
     }
 
@@ -86,7 +85,7 @@ import Observation
     func poll() {
         pollTask?.cancel()
         sync()
-        guard current == nil, !scheduler.isEmpty else { return }
+        guard store.isEnabled, current == nil, !scheduler.isEmpty else { return }
         let context = self.context
         switch scheduler.readiness(context) {
         case .ready:
@@ -95,8 +94,7 @@ import Observation
         case .windowNotKey:
             break
         case .busy:
-            // A calibration run wakes the gate itself when its phase changes; only the states with nothing to observe retry.
-            if context.dictationBusy || context.editingSelection { wake(after: 2) }
+            wake(after: 2)
         case .cooldown(let until):
             wake(after: max(1, until.timeIntervalSince(context.now)))
         }
@@ -166,20 +164,6 @@ import Observation
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.lifeEnded()
-        }
-    }
-
-    /// Wakes the gate whenever what `isCalibrating` reads changes, so a toast held back by a calibration run shows as soon as
-    /// the run ends, without polling. Call once after `isCalibrating` is set.
-    func observeCalibration() {
-        withObservationTracking {
-            _ = isCalibrating()
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                poll()
-                observeCalibration()
-            }
         }
     }
 

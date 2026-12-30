@@ -258,7 +258,7 @@ import Testing
         let fixture = try Fixture()
         defer { fixture.tearDown() }
         var settings: [String: Any] = [:]
-        for key in PortableSettings.excluded.keys { settings[key] = true }
+        for key in PortableSettings.excluded.keys where key != TypingBaselinePreference.key { settings[key] = true }
         #expect(PortableSettings.excluded.keys.allSatisfy { PortableSettings.named($0) == nil })
         let before = fixture.saved as NSDictionary
         fixture.preview(try Fixture.file(settings: settings))
@@ -272,6 +272,50 @@ import Testing
         fixture.model.transfer.confirmImport()
         #expect(fixture.model.transfer.result?.settings == 1)
         for key in PortableSettings.excluded.keys { #expect(fixture.saved[key] == nil, "\(key) was written") }
+    }
+
+    @Test(arguments: [false, true], [40.0, 77.0])
+    func importsVersion014SettingsWithRetiredKeys(hidden: Bool, speed: Double) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let earned = ["first_words": "2026-10-01"]
+        fixture.defaults.set(earned, forKey: AchievementStore.earnedKey)
+        fixture.defaults.set(["first_words"], forKey: AchievementStore.seenKey)
+        let data = Data(
+            """
+            {
+              "format": "mouthtype.settings", "version": 1, "app": "0.14.0",
+              "settings": {
+                "app.advancedOptions": false,
+                "trophies.achievements": true,
+                "trophies.hideShelf": \(hidden),
+                "typingBaselineWPM": \(speed),
+                "cleanup.defaultTone": {
+                  "capitalisation": "lowercase", "endingPunctuation": "keep", "excited": true
+                }
+              }
+            }
+            """.utf8)
+        fixture.preview(data)
+        let plan = try #require(fixture.model.transfer.plan)
+        #expect(fixture.model.transfer.error == nil)
+        #expect(plan.unknown == 0 && plan.skipped.isEmpty)
+        #expect(TypingBaselinePreference.current(fixture.defaults) == 40)
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.error == nil && fixture.model.transfer.result?.notApplied == [])
+        #expect(fixture.model.stats.achievements.isEnabled == !hidden)
+        #expect(TypingBaselinePreference.current(fixture.defaults) == speed)
+        #expect(fixture.defaults.object(forKey: TypingBaselinePreference.key) as? Double == speed)
+        #expect(fixture.model.cleanup.style == StyleOptions(capitalisation: .lowercase, endingPunctuation: .keep, excited: true))
+        let store = AchievementStore(defaults: fixture.defaults)
+        #expect(store.earned == earned && store.seen == ["first_words"])
+
+        let removed: Set<String> = ["app.advancedOptions", "trophies.hideShelf", "typingBaselineWPM"]
+        let exported = try SettingsFile.parse(SettingsTransferEngine.export(from: fixture.model))
+        #expect(removed.isDisjoint(with: exported.settings.keys))
+        #expect(removed.isDisjoint(with: SettingsSync.settings.map(\.name)))
+        #expect(exported.settings["trophies.achievements"] == .bool(!hidden))
+        #expect(exported.settings["cleanup.defaultTone"] != nil)
     }
 
     /// A build before release could save a second-key choice. A file or defaults still holding it change nothing.
@@ -822,9 +866,7 @@ import Testing
             "text.roleFonts": { $0.fontOverrides.families == $1.fontOverrides.families },
             "app.showInDock": { $0.dockIconMode == $1.dockIconMode },
             "app.easyReader": { $0.easyReader == $1.easyReader },
-            "app.advancedOptions": { $0.advancedOptions == $1.advancedOptions },
             "trophies.achievements": { $0.stats.achievements.isEnabled == $1.stats.achievements.isEnabled },
-            "trophies.hideShelf": { $0.stats.achievements.isShelfHidden == $1.stats.achievements.isShelfHidden },
         ]
         for tone in ToneShortcut.tones {
             rows["shortcut.tone.\(tone.rawValue)"] = { $0.toneShortcuts[tone] == $1.toneShortcuts[tone] }
@@ -871,7 +913,7 @@ import Testing
         #expect(speakers == [true])
 
         let calls = target.calls
-        #expect(calls.cleanup == 10)
+        #expect(calls.cleanup == 8, "the default tone updates cleanup once")
         #expect(calls.skins == Array(repeating: source.model.skin, count: 4), "style, size, position and colour each redraw the pill")
         #expect(calls.recordingModes == [.toggle])
         #expect(calls.mouseTriggers == [.middle])
@@ -1116,20 +1158,5 @@ import Testing
         fixture.changeEverything()
         let listed = Set(PortableSettings.all.flatMap(\.keys)).union(PortableSettings.excluded.keys)
         #expect(Set(fixture.saved.keys).subtracting(listed).isEmpty, "\(Set(fixture.saved.keys).subtracting(listed).sorted())")
-    }
-
-    /// Only the user looking at the shelf marks its trophies seen.
-    @Test func anImportThatShowsTheShelfMarksNothingSeen() throws {
-        let fixture = try Fixture()
-        defer { fixture.tearDown() }
-        let store = AchievementStore(defaults: fixture.defaults)
-        fixture.model.stats.achievements.setShelfHidden(true)
-        fixture.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
-        fixture.preview(try Fixture.file(settings: ["trophies.hideShelf": false]))
-        fixture.model.transfer.confirmImport()
-        #expect(!store.isShelfHidden && store.seen.isEmpty)
-        fixture.model.stats.achievements.setShelfHidden(true)
-        fixture.model.stats.achievements.setShelfHidden(false)
-        #expect(store.seen == ["four_figures"])
     }
 }

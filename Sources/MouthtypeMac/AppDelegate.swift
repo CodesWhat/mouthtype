@@ -78,7 +78,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
     }
     var updateInstallHold: UpdateInstallHold {
-        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+        UpdateInstallHold(
+            waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0,
+            meeting: meeting.map { $0.phase != .idle } == true)
     }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
@@ -167,6 +169,48 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(queue: fileTranscriptionQueue)
+    /// Set at launch. Tests attach their own.
+    private(set) var meeting: MeetingController?
+    private var meetingSection: MeetingMenuSection?
+
+    /// Wires a meeting to the app. Tests replace what would ask, or put something on screen, after this.
+    func attach(_ meeting: MeetingController) {
+        meeting.mayStart = { [weak self] in
+            guard let self else { return false }
+            return !self.isTerminating && !self.historyClearing && !self.appUpdater.blocksNewWork
+        }
+        meeting.confirm = { MeetingConsent.ask() }
+        meeting.requestMicrophone = { await MicrophoneAccess.requestIfUndetermined() }
+        meeting.startFailed = { detail in
+            // Its own run-loop turn, so the alert doesn't hold up the main queue from inside a task.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn\u{2019}t start recording"
+                    alert.informativeText = detail
+                    alert.addButton(withTitle: "OK")
+                    NSApp.activate()
+                    alert.runModal()
+                }
+            }
+        }
+        meeting.list = { [weak self] url, note in
+            self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note)
+            self?.fileTranscriptionQueue.select(url)
+        }
+        meeting.note = { [weak self] note in self?.fileTranscriptionQueue.report(note) }
+        meeting.showTranscripts = { [weak self] in self?.fileTranscriptionWindow.present() }
+        meeting.openFolder = { NSWorkspace.shared.open($0) }
+        meeting.changed = { [weak self] in
+            guard let self else { return }
+            self.meetingSection?.refresh()
+            self.menuBar?.relayout()
+            self.refreshStatusIcon()
+            self.appUpdater.refreshActivity()
+        }
+        self.meeting = meeting
+    }
+
     /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
     private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
@@ -291,6 +335,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
                 && !self.isTerminating && !self.historyImporting
         }
+        model.home.meetingArchive = meeting?.recordings
+        model.home.meetingRecovery = { [weak self] in await self?.meeting?.leftovers?.value }
+        model.home.meetingInProgress = { [weak self] in self?.meeting.map { $0.phase != .idle } == true }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
         model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }
         model.historyImport.blocker = { [weak self] in
@@ -672,6 +719,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         purgeAudio(archive: archive, store: store)
         scheduleSearchIndexCheck(store: store)
 
+        // Its own observer, as the recorder takes over the one handler.
+        let meetingScreen = ScreenInterruptionObserver()
+        let meetingArchive = MeetingRecorder.archive(supportDirectory: TranscriptStore.defaultURL().deletingLastPathComponent())
+        let meetingRecorder = MeetingRecorder(source: CoreAudioTapSource(), screen: meetingScreen, archive: meetingArchive)
+        let meeting = MeetingController(recorder: meetingRecorder, screen: meetingScreen, archive: meetingArchive)
+        attach(meeting)
+        meeting.finishLeftovers()
+
         let level = micCapture.capture
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(
@@ -801,6 +856,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(
             section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
+        let meetingSection = MeetingMenuSection(meeting: meeting)
+        self.meetingSection = meetingSection
+        menuBar.add(section: meetingSection, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
@@ -1081,6 +1139,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        // First, so the meeting is on disk before anything else is torn down.
+        meeting?.stopForQuit()
         builtSyncOwner?.quit()
         dictationHook.quit()
         // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
@@ -1300,7 +1360,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             StatusIcon.resolve(
                 phase: dictation.phase, engineFailed: engineFailed,
                 microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted,
-                inputListening: diagnostics.hotkeyHealth == .listening
+                inputListening: diagnostics.hotkeyHealth == .listening, meetingRecording: meeting?.phase == .recording
             ))
     }
 

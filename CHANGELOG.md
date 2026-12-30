@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - iCloud sync on Mac, off by default, in builds with iCloud set up. It keeps your spellings, phrases, transforms, Style rules and many settings the same on your Macs through your private iCloud. History, audio, stats and trophies don't sync.
+- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Clear history removes meeting recordings too.
 
 ### Changed
 
+- On Mac, Settings is shorter. The Advanced page is always there, and one Show trophies switch replaces two. The typing speed test, Lowercase sentence starts and Drop the final period are gone. What you'd already chosen or measured still applies.
 - On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.
 - Home keeps Copy visible and puts other take actions in a three-dot menu. Style and custom transforms also have row menus.
 - The Home shortcut looks like a key. Setup’s progress line ends at the current step. Stats groups have consistent spacing, Stats sections sit on light backgrounds of matching height, and import windows put the filename below the title.
@@ -29,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Mac, new trophies keep their New tag until you scroll to them in Stats.
 - On Mac, a take Mouthtype ties to a password field no longer has its audio or words written to disk while it's being processed. One that still goes into a field keeps its text in History, now with no recording to play or transcribe again. If the field is only spotted when you let go, the recording's in-progress copy is on disk until then. What a crash leaves of any password take is now cleared as soon as History opens, even if the speech model won't load.
 - On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
 - On Mac, a mouse button press now stops a hands-free take while you're still holding Fn or your shortcut.

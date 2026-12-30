@@ -5,11 +5,11 @@ Everything you can change in Mouthtype, page by page, in sidebar order.
 > [!NOTE]
 > The Mouthtype menu has **Settings…**. <kbd>Command</kbd>+<kbd>,</kbd> opens the same window while Mouthtype is active.
 
-The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictionary**, **Transforms**, **Style** and **Appearance**. A **Settings** row at the foot of the sidebar opens the Settings modal. The modal has General, Microphone, Mac and Health pages, plus an Advanced page while the Advanced options switch in its footer is on.
+The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictionary**, **Transforms**, **Style** and **Appearance**. A **Settings** row at the foot of the sidebar opens the Settings modal. The modal has General, Microphone, Mac, Health and Advanced pages.
 
 The window opens at 1350 by 850, or smaller if your screen is, and resizes down to 900 by 620. To hide the sidebar, use the button beside the window's close, minimize and zoom buttons, press <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>S</kbd> or choose **View > Hide sidebar**. Mouthtype remembers the choice on this Mac.
 
-**Search settings** at the top of the modal's sidebar finds settings on the modal's pages by name or description, whichever page they're on. It lists the ones that apply to your Mac, and doesn't search the Style or Appearance pages. Arrow keys move through the matches and <kbd>Return</kbd>, or a click, opens the page at that row. Choosing an Advanced setting turns Advanced options on. A search with no matches says so. <kbd>Escape</kbd> clears the search first, then closes Settings.
+**Search settings** at the top of the modal's sidebar finds settings on the modal's pages by name or description, whichever page they're on. It lists the ones that apply to your Mac, and doesn't search the Style or Appearance pages. Arrow keys move through the matches and <kbd>Return</kbd>, or a click, opens the page at that row. A search with no matches says so. <kbd>Escape</kbd> clears the search first, then closes Settings.
 
 Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, more space between rows and stronger contrast. Mouthtype remembers the choice on this Mac. It only changes the Settings sheet.
 
@@ -26,6 +26,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Show in Dock | While a window is open | Settings > Mac |
 | Sync with iCloud | Off | Settings > Mac |
 | Automatic update checks | On, with no prompt | Settings > Mac |
+| Show trophies | On | Settings > Mac |
 | Boost saved words | Off | Settings > Advanced |
 | Code names from your editor | Off | Settings > Advanced |
 | Names on screen | On (from 0.6.0; stays off if you turned it off before). Still does nothing until Boost saved words is on. Setup's Names model download turns both on | Settings > Advanced |
@@ -107,14 +108,15 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 | Panel | What it shows |
 | --- | --- |
-| Top | The time you didn't have to type (the time to type the same words at your typing speed minus your speaking time), your talking time, and words today, this week (the last seven days) and all time, with the number of takes |
+| Top | Estimated time saved (the time to type the same words at 40 words per minute or your previously saved speed, minus your speaking time), your talking time, and words today, this week (the last seven days) and all time, with the number of takes |
 | Today's tape | Every take as a needle at its time of day, taller for more words, with a hollow needle for a take whose audio is saved but has no transcript |
-| Speaking speed | Average speed in WPM, counted only for takes of at least 5 words and 3 seconds, with the peak and your typing speed |
+| Speaking speed | Average speed in WPM, counted only for takes of at least 5 words and 3 seconds, with the peak and the typing speed used for comparison |
 | Streak | The last 30 days. A streak is consecutive days with at least one take; the current streak carries through today until you miss a full day |
 | Your day | Words by hour of the day over 30 days |
 | High scores | Your fastest speaking, biggest day, longest streak and longest take, each with the day it was set. Ties go to the earliest |
-| Trophies | 18 trophies. Most level up from bronze to silver, gold and full color; a few go straight to full color. Your three latest levels sit beside the high scores, and every trophy is at the bottom with its highest level, the day, and how far the next one is. Point at one, or Tab to it, to read what it's for |
-| Your typing speed | The speed time saved is measured against, with **Calibrate** to measure it |
+| Trophies | 17 trophies to earn. If you already earned Honest Baseline, it stays on your shelf and counts toward your total. Most level up from bronze to silver, gold and full color; a few go straight to full color. Your three latest levels sit beside the high scores, and every trophy is at the bottom with its highest level, the day, and how far the next one is. Point at one, or Tab to it, to read what it's for |
+
+**Show trophies** in Settings > Mac controls the shelf and trophy notifications. If you previously hid the shelf, Show trophies starts off. Turning it back on catches up quietly.
 
 ## General
 
@@ -167,7 +169,7 @@ Changing the setting applies to the next dictation and does not replace an activ
 > [!NOTE]
 > Physical device switching and Bluetooth acceptance remain unverified.
 
-**Priority list** is an opt-in microphone choice. Order connected inputs and separately choose whether System Default may be used when none are available. The first connected listed input is chosen at the start of a take. Fixed-device choices keep their explicit missing-input behavior. See [writing tools](WRITING-TOOLS.md) for limits.
+Choose **Priority list** in the microphone picker. Order connected inputs and separately choose whether System Default may be used when none are available. The first connected listed input is chosen at the start of a take. Fixed-device choices keep their explicit missing-input behavior. See [writing tools](WRITING-TOOLS.md) for limits.
 
 > [!NOTE]
 > System Default fallback stays enabled while the microphone priority list is empty. Add an input before turning fallback off.
@@ -231,7 +233,7 @@ The choice applies as soon as you change it. A missing value means While a windo
 | Cleanup settings and default tone, instructions for every app, Switch tone by voice and the translate target | The automation switch, Run a script and Include the text |
 | Type instead of paste apps, Paste with formatting apps and split-paste terminals | The send shortcut, Send after inserting apps, and Say a phrase at the end to send and its phrases |
 | Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers | Microphone choice and priority, audio and history retention, Pause history and Remap Fn |
-| Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader, Advanced options and the two achievement switches | Permissions, setup, the choice to go without Accessibility, your typing speed, the hidden sidebar, Launch at login, update checks and the sync switch itself |
+| Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader and Show trophies | Permissions, setup, the choice to go without Accessibility, a typing speed you measured earlier, the hidden sidebar, Launch at login, update checks and the sync switch itself |
 
 Automatic sending stays on each Mac, so turning sync on never makes another Mac press Return by itself.
 
@@ -301,7 +303,7 @@ Excited ends a short message with an exclamation mark instead of a period, and T
 
 **Translate to** and **Translate shortcut** on the same tab are off by default. The shortcut can be Control+Option+T or Control+Option+Command+T, and needs a language chosen. One press starts a take whose cleaned text is translated before it's pasted, and the next press ends it. Ordinary takes and tone takes aren't translated. It uses Apple's translation on your Mac and needs a language download from Apple, which the Download button on that tab starts. With Auto-detect, the tab checks each language in your Auto-detect list and offers missing ones one at a time. If a translation can't be made, nothing is pasted and your original words are on a Copy card. Nothing is translated for a password field. Translation quality wasn't measured.
 
-Cleanup Off bypasses the tone-detail switches, which are under Settings > Advanced. Custom tone combinations remain available. Raw file actions use your Mac's default editor and preserve unreadable originals.
+Cleanup Off bypasses the tone-detail switches under Settings > Advanced. If you already saved a custom tone, Style > Other keeps it until you choose a new default tone. Raw file actions use your Mac's default editor and preserve unreadable originals.
 
 ### Contexts
 
@@ -359,7 +361,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 **Jump to…** stays at the top of Advanced as you scroll. Pick a section to go straight there. **Send after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
 
 - Boost saved words, Learn from my corrections, Code names from your editor and Names on screen. When Boost is off, saved switches that depend on it show **Inactive**. You can still change them.
-- Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final period.
+- Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), and Format numbers.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - **Send shortcut** applies to both automatic and voice sends. Choose Return (the default), Command–Return or Control–Return. Changing the shortcut alone never turns on sending.
 - Send after inserting, a list of apps that get the send shortcut after a dictation is pasted. The list starts empty, which is off everywhere. Add app… opens the app chooser, and the x on a row removes the app. Mouthtype uses the send shortcut only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It skips the send when it detects a password field or Secure Input is on. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste. When you add one, Mouthtype sends after something reads the clipboard, without knowing what did. See [send after inserting](USAGE.md#send-after-inserting) for what that means and when it's skipped. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
@@ -371,7 +373,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - While history is paused, **Resume history** on Home turns saving back on.
 - **History and storage > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
 - **History and storage > Remove imported history…** shows once you've imported something. It deletes the imported takes after a confirmation and leaves your own.
-- **History and storage > Clear history…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
+- **History and storage > Clear history…** removes the text and saved audio of every take, and every meeting recording, after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
 - **Files and automation > Run a script** runs a script you pick when a recording starts, stops and finishes. **Choose…** picks the file and **Remove** clears it. **Include the text** is off by default, needs a script, and turns off again when you remove the script or choose another. Mouthtype doesn't wait for the script. If it can't run it, the row says so. The script can send what it gets elsewhere. Some terminal password prompts look like ordinary text, so don't dictate passwords. See [run a script](AUTOMATION.md#run-a-script).
 
 ### Import history
@@ -460,10 +462,10 @@ The file holds:
 - Cleanup settings and default tone, app and website rules, contexts, Switch tone by voice and the translate target.
 - The send shortcut and Send after inserting apps, Say a phrase at the end to send and its phrases, Type instead of paste apps, Paste with formatting apps and split-paste terminals.
 - Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers.
-- Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader, Advanced options and the two achievement switches.
+- Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader and Show trophies.
 - Your dictionary, with stars, and your phrases.
 
-It doesn't hold these, and importing a file that names them changes nothing:
+These stay on this Mac:
 
 | Stays on this Mac | Why |
 | --- | --- |
@@ -472,7 +474,9 @@ It doesn't hold these, and importing a file that names them changes nothing:
 | Audio and history retention, Pause history | Importing them could delete history or stop saving it. |
 | Remap Fn to hide the emoji picker | It changes the keyboard for the whole system. |
 | Microphone choice and priority | It's this Mac's hardware. |
-| Permissions, setup, achievement progress and your typing speed | They belong to this Mac. |
+| Permissions, setup, earned trophies and saved typing speed | They belong to this Mac. |
+
+An older file with a saved typing speed can still restore it. A file that hid the trophy shelf turns Show trophies off.
 
 History, audio, transcripts, stats, device names and file paths are never in the file. Launch at login and update checks are macOS and updater settings, so they aren't in it either. The file does hold your instructions, app and website rules, dictionary and phrases as plain text, so treat it like any other document with that in it.
 
