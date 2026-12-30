@@ -2,7 +2,7 @@
 
 > Free, open-source local dictation for Apple Silicon Macs running macOS 26 or later.
 
-Hold the shortcut, speak, and release to insert text. Speech recognition runs on the Mac. Models download on first use; dictation can then work offline. No account or cloud transcription service is required. Source is licensed under GPL-3.0. The Linux client is experimental source, not a supported packaged release.
+Hold the shortcut, speak, and release to insert text. Speech recognition runs on the Mac. Models download on first use; dictation can then work offline. No account or cloud transcription service is required. Optional iCloud sync, off by default, copies dictionary, phrases, transforms, Style rules and many settings between your Macs through your private iCloud; audio and history don't sync. Source is licensed under GPL-3.0. The Linux client is experimental source, not a supported packaged release.
 
 ## Product and installation
 
