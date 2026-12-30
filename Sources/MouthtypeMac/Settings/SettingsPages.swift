@@ -42,7 +42,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
 }
 
-/// The pages inside the Settings modal. Advanced only shows while the footer switch is on.
+/// The pages inside the Settings modal, in sidebar order.
 enum SettingsModalPage: String, CaseIterable, Identifiable {
     case general, microphone, mac, health, advanced
     var id: String { rawValue }
@@ -58,8 +58,6 @@ enum SettingsModalPage: String, CaseIterable, Identifiable {
         }
     }
     var headline: String { title }
-    /// The nav in order, with Advanced only when its switch is on.
-    static func visible(advanced: Bool) -> [SettingsModalPage] { allCases.filter { $0 != .advanced || advanced } }
 }
 
 /// Somewhere a menu item or `mouthtype://open` can send the window.

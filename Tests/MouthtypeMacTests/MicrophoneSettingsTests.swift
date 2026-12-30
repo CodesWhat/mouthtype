@@ -149,20 +149,6 @@ import Testing
         #expect(capture.started == 1)
     }
 
-    /// Five soft bursts with silence on both sides, so the trimmed audio is well short of the take.
-    @Test func aSoftTestTakeIsTimedByItsWholeLength() async throws {
-        let burst = (0..<1_600).map { 0.0056 * sin(Float($0) * 2 * .pi * 220 / 16_000) } + [Float](repeating: 0, count: 1_600)
-        let samples =
-            [Float](repeating: 0, count: 8_000) + [Float]((0..<5).map { _ in burst }.joined()) + [Float](repeating: 0, count: 16_000)
-        let (model, take, _) = try testModel(samples: samples)
-        #expect(AudioFeatures.compute(samples: samples).quiet)
-        model.testTake?.start()
-        await settle(take)
-        guard case let .finished(outcome) = take.state else { Issue.record("not finished: \(take.state)"); return }
-        #expect(outcome.transcript == "testing one two")
-        #expect(outcome.speechMs == 2_500)
-    }
-
     @Test func aTestTakeIsRefusedWhileADictationIsActive() throws {
         let (model, take, capture) = try testModel(canStart: false)
         model.testTake?.start()

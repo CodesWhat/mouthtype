@@ -41,7 +41,7 @@ import MouthtypeCore
     @Test func microphoneHoldsThePickerRefreshAndPriorityList() throws {
         let text = try source(["SettingsGeneralPage", "MicrophoneSettingsSection"])
         for needle in [
-            "microphonePage", "settings-microphone", "settings-microphone-refresh", "settings-microphone-priority", "Microphone priority list",
+            "microphonePage", "settings-microphone", "settings-microphone-refresh", "Microphone priority list",
         ] {
             #expect(text.contains(needle), "Microphone is missing \(needle)")
         }
@@ -74,7 +74,7 @@ import MouthtypeCore
         for needle in [
             "Send after inserting", "settings-send-chord", "settings-send-after-insert-add", "settings-send-after-insert-remove",
             "Boost saved words", "Learn from my corrections", "Remove fillers", "Spoken commands and lists",
-            "Format numbers", "Lowercase sentence starts", "Drop the final period", "Split long pastes", "Keep recordings for",
+            "Format numbers", "Split long pastes", "Keep recordings for",
             "Dictionary file", "Remap Fn to hide the emoji picker", "settings-audio-age", "settings-audio-size", "settings-remap-fn",
             "setBoostSavedWords", "setLearnCorrections", "setChunks", "toggleRemap", "editDictionary",
         ] {
@@ -82,19 +82,16 @@ import MouthtypeCore
         }
     }
 
-    @Test func easyReaderPersistsIndependentlyOfAdvancedAndSelection() throws {
+    @Test func easyReaderPersistsAndKeepsTheSelectedPage() throws {
         let name = TestDefaults.name("Reading")
         let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         #expect(!model.easyReader)
-        model.setAdvancedOptions(true)
         model.selectModal(.advanced)
         model.setEasyReader(true)
         #expect(model.modalPage == .advanced)
-        model.setAdvancedOptions(false)
         let reopened = SettingsModel(defaults: defaults)
         #expect(reopened.easyReader)
-        #expect(!reopened.advancedOptions)
         reopened.setEasyReader(false)
         #expect(!SettingsModel(defaults: defaults).easyReader)
     }
@@ -102,7 +99,6 @@ import MouthtypeCore
     @Test(arguments: ["light", "dark"], [false, true])
     func everyModalPageRendersWithoutTruncatingText(appearance: String, reader: Bool) throws {
         let model = try makeModel()
-        model.setAdvancedOptions(true)
         model.setEasyReader(reader)
         for page in SettingsModalPage.allCases {
             model.modalPage = page
@@ -117,7 +113,6 @@ import MouthtypeCore
     @Test(arguments: ["light", "dark"], [false, true])
     func advancedScrollsBelowTheFixedHeader(appearance: String, reader: Bool) throws {
         let model = try makeModel()
-        model.setAdvancedOptions(true)
         model.selectModal(.advanced)
         model.setEasyReader(reader)
         let (view, window) = SettingsRender.hostModal(model: model, actions: actions(), dark: appearance == "dark")
@@ -165,7 +160,6 @@ import MouthtypeCore
         ]
         let microphone = MicrophoneSettingsModel(defaults: defaults, devices: { devices }, defaultInput: { 2 })
         let model = SettingsModel(defaults: defaults, microphone: microphone)
-        model.setAdvancedOptions(true)
         model.modalPage = .microphone
         #expect(microphone.choice == .systemDefault && microphone.priority == nil)
         microphone.choose(.priorityList)
@@ -191,8 +185,6 @@ import MouthtypeCore
         #expect(!model.contextNames && model.editorHints)
         model.setLearnCorrections(false); #expect(!model.learnCorrections)
         model.setFillers(false); #expect(!model.cleanup.fillers)
-        model.setLowercaseStarts(true); #expect(model.cleanup.style.capitalisation == .lowercase)
-        model.setDropFinalStop(true); #expect(model.cleanup.style.endingPunctuation == .dropFinalFullStop)
         let terminal = try #require(PasteSettings.supportedTerminals.first)
         model.setChunks(true, bundleID: terminal.bundleID); #expect(model.chunkedTerminals.contains(terminal.bundleID))
         model.setAudioRetentionAge(.days14); #expect(model.audioRetention.age == .days14)

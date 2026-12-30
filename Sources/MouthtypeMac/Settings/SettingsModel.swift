@@ -192,9 +192,8 @@ struct InputChange {
     @ObservationIgnored private var translationGeneration = 0
     private(set) var audioRetention = AudioRetentionPolicy()
     private(set) var textRetention = TextRetentionAge.forever
-    /// The Settings modal's footer switch. Adds the Advanced page to its nav.
+    /// The Settings modal's Easy Reader switch.
     private(set) var easyReader = false
-    private(set) var advancedOptions = false
     /// Whether the main window's sidebar is hidden.
     private(set) var sidebarHidden = false
     private(set) var sounds: Bool
@@ -260,7 +259,7 @@ struct InputChange {
         missingTranslationSources: MissingTranslationSources = MissingTranslationSources(),
         onTranslateShortcutChanged: @escaping @MainActor () -> Void = {},
         home: HomeLogModel = HomeLogModel(observing: false),
-        stats: StatsModel = StatsModel(observing: false),
+        stats: StatsModel? = nil,
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
         customTransforms: CustomTransformEditor? = nil,
         openTranscribeWindow: @escaping @MainActor () -> Void = {}
@@ -273,6 +272,7 @@ struct InputChange {
         self.missingTranslationSources = missingTranslationSources
         self.onTranslateShortcutChanged = onTranslateShortcutChanged
         self.home = home
+        let stats = stats ?? StatsModel(observing: false, defaults: defaults)
         self.stats = stats
         self.spellings = spellings
         self.spellingSuggestions = spellingSuggestions
@@ -295,13 +295,6 @@ struct InputChange {
         self.isRecording = isRecording
         stats.achievements.toasts.isDictationBusy = isDictationBusy
         stats.achievements.toasts.isEditingSelection = isEditingSelection
-        stats.achievements.toasts.isCalibrating = { [weak stats] in
-            switch stats?.calibration.phase {
-            case .ready, .running: true
-            default: false
-            }
-        }
-        stats.achievements.toasts.observeCalibration()
         stats.achievements.toasts.playCue = playAchievementCue
         self.onQuietOtherAudioChanged = onQuietOtherAudioChanged
         self.onBoostSavedWordsChanged = onBoostSavedWordsChanged
@@ -380,17 +373,16 @@ struct InputChange {
         return true
     }
 
-    /// Opens the Settings modal on `target`. Advanced falls back to General while the switch is off.
+    /// Opens the Settings modal on `target`.
     func openSettings(_ target: SettingsModalPage = .general) {
-        modalPage = target == .advanced && !advancedOptions ? .general : target
+        modalPage = target
         settingsQuery = ""
         settingsRevealed = nil
         settingsOpen = true
     }
 
-    /// Turns the Advanced switch on and opens the Settings modal at `row` there, for hints that point at it.
+    /// Opens the Settings modal at `row` on the Advanced page.
     func revealAdvanced(_ row: SettingID) {
-        setAdvancedOptions(true)
         openSettings(.advanced)
         settingsRevealed = row
     }
@@ -427,25 +419,17 @@ struct InputChange {
         }
     }
 
-    /// Opens the page a search result is on and shows its row, turning Advanced on for a result that lives there.
+    /// Opens the page a search result is on and shows its row.
     func chooseSetting(_ entry: SettingEntry) {
         settingsQuery = ""
-        if entry.page == .advanced, !advancedOptions { setAdvancedOptions(true) }
         if let page = entry.page { modalPage = page }
         settingsRevealed = entry.anchor
     }
 
     func selectModal(_ target: SettingsModalPage) {
-        guard target != .advanced || advancedOptions else { return }
         modalPage = target
         settingsQuery = ""
         settingsRevealed = nil
-    }
-
-    func setAdvancedOptions(_ enabled: Bool) {
-        defaults.set(enabled, forKey: Self.advancedOptionsKey)
-        advancedOptions = enabled
-        if !enabled, modalPage == .advanced { modalPage = .general }
     }
 
     static let easyReaderKey = "settingsEasyReader"
@@ -461,8 +445,6 @@ struct InputChange {
         sidebarHidden = hidden
         defaults.set(hidden, forKey: Self.sidebarHiddenKey)
     }
-
-    static let advancedOptionsKey = "settingsAdvancedOptions"
 
     /// True when it is fine to leave the current page or close the window: there is no unsaved draft, or the user chose to discard it.
     func resolveDraft(_ exit: DraftExit, discard: Bool = true) -> Bool {
@@ -701,7 +683,6 @@ struct InputChange {
         // The window becoming key lands here, after the script may have been fixed in another app.
         dictationHook.recheck()
         easyReader = defaults.bool(forKey: Self.easyReaderKey)
-        advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         sidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
         audioRetention = AudioRetentionPreference.load(defaults)
         textRetention = TextRetentionPreference.load(defaults)
@@ -998,8 +979,6 @@ struct InputChange {
         AudioRetentionPreference.setSize(value, in: defaults)
         audioRetention = AudioRetentionPreference.load(defaults)
     }
-    func setLowercaseStarts(_ enabled: Bool) { update { $0.style.capitalisation = enabled ? .lowercase : .sentence } }
-    func setDropFinalStop(_ enabled: Bool) { update { $0.style.endingPunctuation = enabled ? .dropFinalFullStop : .keep } }
     func setChunks(_ enabled: Bool, bundleID: String) {
         PasteSettings.setChunks(enabled, bundleID: bundleID, defaults: defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
@@ -1164,7 +1143,9 @@ struct InputChange {
     }
 
     func setLevel(_ level: CleanupLevel) { update { $0.level = level } }
-    func setTone(_ tone: StylePreset) { update { $0.style = tone.options } }
+    func setTone(_ tone: StylePreset) { setDefaultTone(tone.options) }
+
+    func setDefaultTone(_ options: StyleOptions) { update { $0.style = options } }
     func setFillers(_ value: Bool) { update { $0.fillers = value } }
     func setSpokenCommands(_ value: Bool) { update { $0.spokenCommands = value } }
     func setNumbers(_ value: Bool) { update { $0.numbers = value } }

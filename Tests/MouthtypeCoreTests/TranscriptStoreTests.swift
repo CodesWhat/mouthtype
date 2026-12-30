@@ -910,7 +910,7 @@ import Testing
         let archive = AudioArchive(supportDirectory: dir)
         let ids = try filledHistory(store, archive: archive)
         let statsBefore = try store.stats(now: Self.noon, timeZone: Self.utc)
-        let extrasBefore = try store.achievementExtras(calibrated: false)
+        let extrasBefore = try store.achievementExtras()
         #expect(statsBefore.wordsToday > 0)
         #expect(try store.recentTakes(limit: 10).count == 3)
 
@@ -920,7 +920,7 @@ import Testing
         #expect(try store.recentTakes(limit: 10, query: "words").isEmpty)
         #expect(try store.lastTranscript() == nil)
         #expect(try store.stats(now: Self.noon, timeZone: Self.utc) == statsBefore)
-        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.achievementExtras() == extrasBefore)
         #expect(try store.audioPaths().isEmpty)
         let leftover = try FileManager.default.contentsOfDirectory(at: archive.directory, includingPropertiesForKeys: nil)
         #expect(leftover.filter { $0.pathExtension == "wav" }.isEmpty)
@@ -962,12 +962,12 @@ import Testing
         let empty = try start(store)
         try store.appendEdits(empty, [EditOp(stage: "snippet", kind: .replace, fromText: "sig", toText: "", wordDelta: 0)])
         try store.finish(empty, status: .empty)
-        let extrasBefore = try store.achievementExtras(calibrated: false)
+        let extrasBefore = try store.achievementExtras()
         #expect(extrasBefore.snippetCount == 1)
 
         try store.clearHistory(archive: archive)
 
-        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.achievementExtras() == extrasBefore)
         #expect(try store.recentTakes(limit: 10).isEmpty)
         let edits = try store.editOps(id: empty)
         #expect(edits.map(\.stage) == ["snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
@@ -1058,7 +1058,7 @@ import Testing
         let archive = AudioArchive(supportDirectory: dir)
         let ids = try filledHistory(store, archive: archive)
         let statsBefore = try store.stats(now: Self.noon, timeZone: Self.utc)
-        let extrasBefore = try store.achievementExtras(calibrated: false)
+        let extrasBefore = try store.achievementExtras()
         let audioBefore = try store.audioPaths().count
 
         // Half a day back: only the take from the day before is older.
@@ -1078,7 +1078,7 @@ import Testing
         #expect(try store.corrections(dictationID: ids[0]).first?.corrected == "Scott")
         // Counts, streaks, trophy inputs and the audio are untouched.
         #expect(try store.stats(now: Self.noon, timeZone: Self.utc) == statsBefore)
-        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.achievementExtras() == extrasBefore)
         #expect(try store.audioPaths().count == audioBefore)
 
         // Repeating the prune finds nothing more to do.
@@ -1090,7 +1090,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let ids = try filledHistory(store, archive: archive)
-        let extrasBefore = try store.achievementExtras(calibrated: false)
+        let extrasBefore = try store.achievementExtras()
         // Everything is older than an hour from now.
         #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(3_600)) == 3)
         #expect(try store.recentTakes(limit: 10).isEmpty)
@@ -1099,7 +1099,7 @@ import Testing
         #expect(edits.map(\.stage) == ["snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
         let offers = try store.corrections(dictationID: ids[0])
         #expect(offers.count == 1 && offers[0].accepted == true && offers[0].heard.isEmpty && offers[0].corrected.isEmpty)
-        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.achievementExtras() == extrasBefore)
         #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(3_600)) == 0)
     }
 
@@ -1182,7 +1182,7 @@ import Testing
         #expect(
             try store.stats(now: Self.noon, timeZone: Self.utc) == twinStore.stats(now: Self.noon, timeZone: Self.utc))
         #expect(try store.stats(now: Self.noon, timeZone: Self.utc).wordsToday == 3)
-        #expect(try store.achievementExtras(calibrated: false) == twinStore.achievementExtras(calibrated: false))
+        #expect(try store.achievementExtras() == twinStore.achievementExtras())
     }
 
     @Test func clearHistoryWorksOnAnEmptyStore() throws {

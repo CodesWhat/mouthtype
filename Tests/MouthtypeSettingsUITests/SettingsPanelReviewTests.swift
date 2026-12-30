@@ -28,24 +28,19 @@ import Testing
         return MicrophoneSettingsModel(defaults: TestDefaults.make("PanelReviewMic"), devices: { devices }, defaultInput: { 2 })
     }
 
-    @Test func theHealthGlobeRowAndTheSpellingHintLandOnTheirRows() {
-        let model = model("PanelReveal")
-        for row in [SettingID.remapFn, .boostWords] {
-            model.revealAdvanced(row)
-            #expect(model.settingsOpen && model.modalPage == .advanced && model.settingsRevealed == row)
-        }
-    }
-
-    @Test func theFallbackSwitchIsFoundAndLeadsToTheListWhileItIsOff() async throws {
+    @Test func prioritySearchLeadsToThePickerUntilTheListIsActive() async throws {
         let microphone = twoMicrophones()
         let model = model("PanelFallback", microphone: microphone)
         func entry() throws -> SettingEntry {
             try #require(SettingsCatalog(model: model, actions: SettingsActions()).search("system default if no listed").first)
         }
         #expect(try entry().id == .priorityFallback)
-        #expect(try entry().anchor == .microphonePriority)
+        let priority = SettingsCatalog(model: model, actions: SettingsActions()).search("priority list").first
+        #expect(priority?.id == .microphonePriority && priority?.anchor == .microphone)
+        #expect(try entry().anchor == .microphone)
         microphone.choose(.priorityList)
         #expect(try entry().anchor == .priorityFallback)
+        #expect(SettingsCatalog(model: model, actions: SettingsActions())[.microphonePriority]?.anchor == .microphonePriority)
         model.selectModal(.microphone)
         model.openSettings(.microphone)
         let log = SettingsRowLog()
