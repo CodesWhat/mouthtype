@@ -17,6 +17,7 @@ The data directory is `~/Library/Application Support/Mouthtype`.
 | `mouthtype.sqlite` | Your history. |
 | `audio/` | Recordings, next to the database. |
 | `meetings/audio/` | [Meeting recordings](../MEETINGS.md). They stay until you delete them or clear history. |
+| `meetings/text/` | Meeting transcripts and notes. They stay as long as their recordings. |
 | `dictionary.json` | Your spellings. |
 | `phrases.json` | Your phrases. |
 | `custom-transforms.json` | Your custom transforms. |
@@ -92,9 +93,11 @@ On Home, right-click the take, choose **Delete this take** and confirm on the ro
 
 **Pause History** in the menu, or **Settings → Advanced → History and storage → Pause history**, stops new takes from keeping anything they said. The take is still dictated and pasted. Its row keeps the word count, time and app so Stats, streaks and trophies count it, but not the text, the saved audio, the page title or the website. There is no Home entry, no search hit and no export for it, and Mouthtype doesn't offer to learn a spelling from it. A take interrupted while paused can't be recovered, because no audio was saved. Pause stays on, across launches, until you turn it off. It applies to the next take you start and leaves existing history alone. Paste Last Take still has the last text until you quit.
 
+While paused, a [meeting](../MEETINGS.md) saves no transcript or notes either. Its recording is still kept.
+
 ## Clearing history
 
-**Settings → Advanced → History and storage → Clear history…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. It removes every meeting recording too, and is refused while a meeting records. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+**Settings → Advanced → History and storage → Clear history…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. It removes every meeting recording with its transcript and notes too, and is refused while a meeting records. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 

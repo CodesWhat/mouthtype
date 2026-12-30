@@ -23,6 +23,23 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Make notes. Without the model it offers the download, with its size, and makes nothing: notes are asked for again
+    /// once it is here.
+    static func makeNotes(queue: FileTranscriptionQueue) {
+        makeNotes(queue: queue) { name, sizeMB in
+            CleanupModelDownloadConfirmation.askToDownload(name: name, sizeMB: sizeMB, detail: "Meeting notes are made with it.")
+        }
+    }
+
+    static func makeNotes(queue: FileTranscriptionQueue, ask: (_ name: String, _ sizeMB: Int) -> Bool) {
+        guard let model = queue.notesModel, let item = queue.shown, queue.canMakeNotes(item) else { return }
+        switch model.notesModelStatus {
+        case .downloaded: queue.makeNotes(item.id)
+        case .downloading: break
+        case .missing: if ask(model.notesModelName, model.notesModelSizeMB) { model.downloadNotesModel() }
+        }
+    }
+
     /// Clear Finished, asking first when it would drop a transcript that hasn't been copied or saved.
     static func clearFinished(queue: FileTranscriptionQueue, over window: NSWindow?) {
         guard let window else { return }
@@ -39,6 +56,24 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Takes one file off the list, asking first when its transcript hasn't been copied or saved.
+    static func remove(_ id: FileTranscriptionQueue.Item.ID, queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard let window else { return }
+        remove(id, queue: queue) { answer in
+            clearAlert(unsaved: 1).beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+        }
+    }
+
+    static func remove(_ id: FileTranscriptionQueue.Item.ID, queue: FileTranscriptionQueue, ask: (@escaping @MainActor (Bool) -> Void) -> Void) {
+        guard let model = queue.items.first(where: { $0.id == id })?.model else { return }
+        guard model.isUnsaved else { return queue.remove(id) }
+        let revision = model.revision
+        ask { remove in
+            // A transcript that changed under the question isn't the one that was asked about.
+            if remove, model.revision == revision { queue.remove(id) }
+        }
+    }
+
     static func clearAlert(unsaved: Int) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = unsaved == 1 ? "Clear 1 unsaved transcript?" : "Clear \(unsaved) unsaved transcripts?"
@@ -50,33 +85,85 @@ import UniformTypeIdentifiers
         return alert
     }
 
+    /// Delete meeting, which always asks first.
+    static func deleteMeeting(queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard let window else { return }
+        deleteMeeting(queue: queue) { answer in
+            deleteMeetingAlert().beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+        }
+    }
+
+    static func deleteMeeting(queue: FileTranscriptionQueue, ask: (@escaping @MainActor (Bool) -> Void) -> Void) {
+        guard let item = queue.shown, queue.canDeleteMeeting(item) else { return }
+        ask { delete in
+            if delete { Task { await queue.deleteMeeting(item.id) } }
+        }
+    }
+
+    static func deleteMeetingAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Delete this meeting?"
+        alert.informativeText = "This removes the recording, transcript and notes from this Mac. You can\u{2019}t undo it."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        makeCancelDefault(alert)
+        return alert
+    }
+
+    /// Asked before a run replaces notes, or transcripts that haven't been copied or saved. With notes the transcripts may
+    /// well have been saved, so it doesn't say otherwise.
+    static func replaceAlert(_ filenames: [String], hasNotes: Bool = false) -> NSAlert {
+        let alert = NSAlert()
+        let one = filenames.count == 1
+        let names = filenames.joined(separator: ", ")
+        let transcripts = "\(filenames.count) \(hasNotes ? "" : "unsaved ")\(one ? "transcript" : "transcripts")"
+        alert.messageText = "Replace \(transcripts)\(hasNotes ? (one ? " and its notes" : " and their notes") : "")?"
+        alert.informativeText =
+            hasNotes
+            ? "Running \(names) again replaces the \(one ? "transcript" : "transcripts"), including any notes and speaker names."
+            : "\(names) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
+                + "Running again replaces \(one ? "it" : "them"), including any speaker names."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Run again").hasDestructiveAction = true
+        makeCancelDefault(alert)
+        return alert
+    }
+
     /// Asked when quitting would lose transcripts or unfinished files. At least one count is above zero.
     static func quitAlert(_ losses: FileTranscriptionQueue.QuitLosses) -> NSAlert {
         func files(_ count: Int) -> String { "\(count) \(count == 1 ? "file" : "files")" }
         var named: [String] = []
         if losses.unsaved > 0 { named.append("\(losses.unsaved) unsaved \(losses.unsaved == 1 ? "transcript" : "transcripts")") }
+        if losses.unsavedNames { named.append("unsaved speaker names") }
+        if losses.makingNotes { named.append("notes still being made") }
         if losses.transcribing > 0 { named.append("\(files(losses.transcribing)) still being transcribed") }
         if losses.waiting > 0 { named.append("\(files(losses.waiting)) waiting") }
         let last = named.removeLast()
         let alert = NSAlert()
         alert.messageText = "Quit with " + (named.isEmpty ? last : named.joined(separator: ", ") + " and " + last) + "?"
         let unfinished = losses.transcribing + losses.waiting
-        if losses.unsaved == 0 {
+        if losses.unsaved == 0, !losses.unsavedNames, !losses.makingNotes {
             alert.informativeText =
                 unfinished == 1
                 ? "It won\u{2019}t be transcribed. Your original file stays unchanged."
                 : "They won\u{2019}t be transcribed. Your original files stay unchanged."
         } else {
-            var detail =
-                losses.unsaved == 1 ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost."
-            if losses.transcribing > 0, losses.waiting > 0 {
-                detail += " Unfinished files won\u{2019}t be transcribed."
-            } else if losses.transcribing > 0 {
-                detail += " The file being transcribed won\u{2019}t be finished."
-            } else if losses.waiting > 0 {
-                detail += " Waiting files won\u{2019}t be transcribed."
+            var detail: [String] = []
+            if losses.unsaved > 0 {
+                detail.append(
+                    losses.unsaved == 1
+                        ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost.")
             }
-            alert.informativeText = detail
+            if losses.unsavedNames { detail.append("Speaker names you haven\u{2019}t saved are lost.") }
+            if losses.makingNotes { detail.append("The notes won\u{2019}t be finished.") }
+            if losses.transcribing > 0, losses.waiting > 0 {
+                detail.append("Unfinished files won\u{2019}t be transcribed.")
+            } else if losses.transcribing > 0 {
+                detail.append("The file being transcribed won\u{2019}t be finished.")
+            } else if losses.waiting > 0 {
+                detail.append("Waiting files won\u{2019}t be transcribed.")
+            }
+            alert.informativeText = detail.joined(separator: " ")
         }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit")
@@ -200,6 +287,9 @@ struct FileTranscriptionView: View {
     var save: () -> Void
     var saveAll: () -> Void
     var clearFinished: () -> Void
+    var remove: (FileTranscriptionQueue.Item.ID) -> Void = { _ in }
+    var makeNotes: () -> Void = {}
+    var deleteMeeting: () -> Void = {}
 
     private var model: FileTranscriptionModel? { queue.shown?.model }
     /// With one file the window has no list.
@@ -217,13 +307,18 @@ struct FileTranscriptionView: View {
             fileCard
             speakersRow
             // The list takes its rows before the transcript takes the rest.
-            if listed { FileTranscriptionList(queue: queue, clearFinished: clearFinished).layoutPriority(1) }
+            if listed { FileTranscriptionList(queue: queue, clearFinished: clearFinished, remove: remove).layoutPriority(1) }
             transcriptCard
             HStack(spacing: 8) {
                 Button("Copy") { model?.copy() }.buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
+                if offersNotes {
+                    // The longest label here. Without its own width it wraps while the line after the buttons still has room to give up.
+                    Button(notesButtonTitle, action: makeNotes)
+                        .buttonStyle(.designSecondary).fixedSize().disabled(!canAskForNotes).accessibilityIdentifier("file-make-notes")
+                }
                 if queue.readyItems.count > 1 {
                     Button("Save all\u{2026}", action: saveAll).buttonStyle(.designSecondary)
                         .accessibilityLabel("Save all transcripts").accessibilityIdentifier("file-save-all")
@@ -247,6 +342,8 @@ struct FileTranscriptionView: View {
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
         .dropDestination(for: URL.self) { urls, _ in queue.add(urls) }
+        // The sheet stays with the file and transcript it was opened for. The queue holds it, so quit and update can see it.
+        .sheet(item: Bindable(queue).openNaming) { draft in SpeakerNamesSheet(queue: queue, naming: draft) { queue.openNaming = nil } }
     }
 
     // MARK: File row
@@ -288,11 +385,16 @@ struct FileTranscriptionView: View {
             // With two or more files each row of the list carries its status.
             if !listed, let model { chip(model) }
             // Only a window with one file ever has more than one.
-            if stacked, !listed { VStack(alignment: .trailing, spacing: 6) { cardButtons } } else { cardButtons }
+            if stacked, !listed {
+                VStack(alignment: .trailing, spacing: 6) { cardButtons(sameWidth: true) }.fixedSize(horizontal: true, vertical: false)
+            } else {
+                cardButtons(sameWidth: false)
+            }
         }.padding(.horizontal, 16).padding(.vertical, listed ? 8 : 12)
     }
 
-    @ViewBuilder private var cardButtons: some View {
+    /// With `sameWidth`, Choose another and Delete meeting fill their column, so one stacked on the other lines up.
+    @ViewBuilder private func cardButtons(sameWidth: Bool) -> some View {
         if let item = queue.shown {
             if item.model.isBusy {
                 Button("Cancel", action: queue.cancel).buttonStyle(.designSecondary)
@@ -309,12 +411,16 @@ struct FileTranscriptionView: View {
                         .accessibilityLabel("Resume transcribing").accessibilityIdentifier("file-resume")
                 }
                 if !listed, !queue.isBusy {
-                    Button("Choose another\u{2026}", action: choose).buttonStyle(.designSecondary)
+                    Button(action: choose) { Text("Choose another\u{2026}").frame(maxWidth: sameWidth ? .infinity : nil) }.buttonStyle(.designSecondary)
                         .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
+                }
+                if queue.canDeleteMeeting(item) {
+                    Button(action: deleteMeeting) { Text("Delete meeting\u{2026}").frame(maxWidth: sameWidth ? .infinity : nil) }.buttonStyle(.designSecondary)
+                        .accessibilityIdentifier("file-delete-meeting")
                 }
                 // The list has a remove button on each row. A single waiting file has no row.
                 if !listed, item.model.state == .idle {
-                    Button("Remove") { queue.remove(item.id) }.buttonStyle(.designSecondary)
+                    Button("Remove") { remove(item.id) }.buttonStyle(.designSecondary)
                         .accessibilityLabel("Remove \(item.model.filename)").accessibilityIdentifier("file-remove")
                 }
             }
@@ -380,9 +486,17 @@ struct FileTranscriptionView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(wordsTitle).designEyebrow().accessibilityIdentifier("file-count")
                 Spacer(minLength: 8)
-                if hasResult { Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8) }
-            }.padding(.horizontal, 16).padding(.vertical, 10)
+                if let rawLabel { Text(rawLabel).designEyebrow().tracking(0.8) }
+                if named, let item = queue.shown {
+                    Button("Name speakers") { queue.openNaming = queue.speakerNaming(item.id) }.buttonStyle(.designSecondary).fixedSize()
+                        .disabled(!item.model.canNameSpeakers).accessibilityIdentifier("file-name-speakers")
+                        .padding(.leading, 4)
+                }
+            }
+            // The button is taller than the line, so the header gives up padding rather than the transcript losing height.
+            .padding(.leading, 16).padding(.trailing, named ? 8 : 16).padding(.vertical, named ? 4 : 10)
             DesignHairline()
+            if offersNotes { notesStatus }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach([queue.unlistedNote, queue.shown?.note].compactMap { $0 }, id: \.self) { note in
@@ -394,6 +508,8 @@ struct FileTranscriptionView: View {
                     if let notice {
                         noticeText(notice.text, failed: notice.failed).accessibilityIdentifier("file-notice")
                     }
+                    if let model, let notes = model.notes { notesSection(notes) }
+                    if let transcriptHeading { Text(transcriptHeading).designEyebrow() }
                     if let model, model.hasResult {
                         Text(model.text).font(DesignFont.sans(DesignFont.body)).lineSpacing(3).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("file-result")
@@ -414,9 +530,102 @@ struct FileTranscriptionView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
     }
 
-    private var wordsTitle: String {
+    // MARK: Meeting notes
+
+    private var offersNotes: Bool { queue.notesModel != nil && queue.shown?.isMeeting == true && hasResult }
+
+    /// Says when the button would replace notes, and ends with an ellipsis when it asks about the download first.
+    var notesButtonTitle: String {
+        let title = model?.notes == nil ? "Make notes" : "Make notes again"
+        guard let notesModel = queue.notesModel, isMissing(notesModel.notesModelStatus) else { return title }
+        return title + "\u{2026}"
+    }
+
+    private var canAskForNotes: Bool {
+        guard let item = queue.shown, queue.canMakeNotes(item) else { return false }
+        if case .downloading = queue.notesModel?.notesModelStatus { return false }
+        return true
+    }
+
+    private func isMissing(_ status: NotesModelStatus) -> Bool {
+        if case .missing = status { true } else { false }
+    }
+
+    /// What is happening to the notes, or why there are none. It stays put while the transcript scrolls under it.
+    @ViewBuilder private var notesStatus: some View {
+        if let notesModel = queue.notesModel, let model {
+            if let progress = model.notesProgress {
+                notesRow(progress.text, identifier: "file-notes-progress") { model.cancelNotes() }
+            } else {
+                switch notesModel.notesModelStatus {
+                case let .downloading(fraction):
+                    notesRow("Downloading \(notesModel.notesModelName) \u{00B7} \(Int(fraction * 100))%", identifier: "file-notes-download") {
+                        notesModel.cancelNotesModelDownload()
+                    }
+                case let .missing(failure):
+                    let size = ModelDownloadFormat.size(Int64(notesModel.notesModelSizeMB) * 1_000_000)
+                    notesRow(
+                        failure.map { "The download failed: \($0)" } ?? "Notes need the Thorough model, a \(size) download.",
+                        failed: failure != nil, identifier: "file-notes-missing")
+                case .downloaded:
+                    if let message = model.notesMessage { notesRow(message, identifier: "file-notes-message") }
+                }
+            }
+        }
+    }
+
+    private func notesRow(_ text: String, failed: Bool = false, identifier: String, cancel: (() -> Void)? = nil) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                noticeText(text, failed: failed).accessibilityIdentifier(identifier)
+                Spacer(minLength: 8)
+                if let cancel {
+                    Button("Cancel", action: cancel).buttonStyle(.designSecondary).accessibilityIdentifier("\(identifier)-cancel")
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 6)
+            DesignHairline()
+        }
+    }
+
+    /// The model's words, always as plain text: nothing in them is a link or Markdown.
+    private func notesSection(_ notes: MeetingNotes) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Summary").designEyebrow()
+            Text(verbatim: notes.summary)
+            Text("Action items").designEyebrow().padding(.top, 4)
+            if notes.actionItems.isEmpty {
+                Text(MeetingNotes.noActionItems)
+            } else {
+                ForEach(Array(notes.actionItems.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\u{2022}").accessibilityHidden(true)
+                        Text(verbatim: item)
+                    }
+                }
+            }
+            Text("Made on this Mac from the transcript. Check it before you rely on it.")
+                .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+            DesignHairline().padding(.vertical, 4)
+        }
+        .font(DesignFont.sans(DesignFont.body)).lineSpacing(3).textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("file-notes")
+    }
+
+    /// Says the card's text is as it was heard, which the notes above it are not.
+    var rawLabel: String? { hasResult && model?.notes == nil ? "Raw \u{00B7} No cleanup" : nil }
+
+    /// Where the transcript starts under the notes. Without notes it starts the card and needs no heading.
+    var transcriptHeading: String? { model?.notes == nil ? nil : "Transcript" }
+
+    /// Whether the shown transcript has speakers to name.
+    private var named: Bool { model?.speakerTurns.isEmpty == false }
+
+    /// The card's header. The count is the transcript's, also when notes come first in the card.
+    var wordsTitle: String {
         guard let model, model.hasResult else { return "Transcript" }
-        return "Transcript \u{00B7} \(model.wordCount) \(model.wordCount == 1 ? "word" : "words")"
+        let count = "\(model.wordCount.formatted()) \(model.wordCount == 1 ? "word" : "words")"
+        return model.notes == nil ? "Transcript \u{00B7} \(count)" : "Notes \u{00B7} Transcript, \(count)"
     }
 
     private func noticeText(_ text: String, failed: Bool) -> some View {

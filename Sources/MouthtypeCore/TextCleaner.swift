@@ -24,12 +24,14 @@ public struct CleanupContext: Sendable, Equatable, Hashable {
     public var instructions: String?
     /// A voice-directed edit of selected text. Carries its own prompt; only the shared-prompt models run it.
     public var voiceEdit: VoiceEditPrompt?
+    /// One call for a meeting's notes. Carries its own prompt and output limit; only the shared-prompt models run it.
+    public var meetingNotes: MeetingNotesPrompt?
 
     public init(
         vocabulary: [String] = [], appName: String? = nil, s1Controls: S1MiniControls = .benchmark,
         level: CleanupLevel = .light, before: String? = nil, after: String? = nil, correctionsOnly: Bool = false,
         transform: TextTransform? = nil, omitProfanity: Bool = false, language: DictationLanguage? = nil,
-        excited: Bool = false, instructions: String? = nil, voiceEdit: VoiceEditPrompt? = nil
+        excited: Bool = false, instructions: String? = nil, voiceEdit: VoiceEditPrompt? = nil, meetingNotes: MeetingNotesPrompt? = nil
     ) {
         self.vocabulary = vocabulary
         self.appName = appName
@@ -50,6 +52,7 @@ public struct CleanupContext: Sendable, Equatable, Hashable {
         self.excited = excited
         self.instructions = CleanupInstructions.normalize(instructions)
         self.voiceEdit = voiceEdit
+        self.meetingNotes = meetingNotes
     }
 }
 

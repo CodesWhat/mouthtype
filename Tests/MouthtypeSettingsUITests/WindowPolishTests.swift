@@ -253,7 +253,7 @@ import os
 
     @Test func statusShowsOnceForOneFileAndPerRowForSeveral() async throws {
         let queue = FileTranscriptionQueue(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in })
-        let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+        let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {}, remove: { _ in })
         func found() async throws -> [Element] { try await drawn(view, size: FileTranscriptionView.size) }
 
         let empty = try await found()

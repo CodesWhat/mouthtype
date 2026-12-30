@@ -38,12 +38,17 @@ public struct AudioArchive: Sendable {
     /// Writes the finished recording, then drops its in-progress copy.
     @discardableResult
     public func write(samples: [Float], id: String) throws -> Entry {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = Self.wavData(samples: samples)
         let url = url(for: id)
-        try data.write(to: url, options: .atomic)
+        try Self.writeAtomically(data, to: url)
         discardPartial(id: id)
         return Entry(url: url, byteSize: data.count)
+    }
+
+    /// Writes `data` whole or not at all, making the folder it goes in.
+    static func writeAtomically(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
     }
 
     /// Adds the next stretch of a recording in progress to `<id>.partial.wav`. The header claims the largest size a
@@ -114,9 +119,14 @@ public struct AudioArchive: Sendable {
     /// Like `remove(id:)`, but a file that exists and can't be removed throws, and a missing one is fine. `extra` are other
     /// files the caller knows belong to this take.
     public func removeStrict(id: String, also extra: [URL] = []) throws {
+        try Self.removeStrict([url(for: id), partialURL(for: id)] + extra)
+    }
+
+    /// Removes every one of `urls`. A file that exists and can't be removed throws after the rest have been tried.
+    static func removeStrict(_ urls: [URL]) throws {
         let manager = FileManager.default
         var firstError: Error?
-        for url in [url(for: id), partialURL(for: id)] + extra {
+        for url in urls {
             do {
                 try manager.removeItem(at: url)
             } catch {

@@ -18,6 +18,7 @@ struct FileTranscriptionList: View {
 
     let queue: FileTranscriptionQueue
     var clearFinished: () -> Void
+    var remove: (FileTranscriptionQueue.Item.ID) -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -109,7 +110,7 @@ struct FileTranscriptionList: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
             .help(item.model.filename)
             Button {
-                queue.remove(item.id)
+                remove(item.id)
             } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DesignPalette.ink2)
                     .frame(width: 22, height: 22).contentShape(Rectangle())

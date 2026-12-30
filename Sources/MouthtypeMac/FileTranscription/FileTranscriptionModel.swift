@@ -41,14 +41,22 @@ final class FileTranscriptionModel {
     /// Word timings behind `text`, in seconds from the start of the file. Empty when the engine gave none.
     private(set) var words: [WordTiming] = []
     private(set) var errorMessage: String?
-    /// True from a run that completed with text until that text has been copied or saved.
+    /// True from a run that completed with text, or a speaker rename, until that text has been copied or saved.
     private(set) var isUnsaved = false
-    /// Counts the completed runs, so saving an older snapshot doesn't settle a newer transcript.
+    /// Counts the completed runs and speaker renames, so saving an older snapshot doesn't settle a newer transcript.
     private(set) var revision = 0
+    /// Counts only what changes the transcript: runs, restores and speaker renames. Notes leave it alone.
+    private(set) var transcriptRevision = 0
     /// The "Identify speakers" setting of the last run that completed. Nil until one has.
     private(set) var completedWithSpeakers: Bool?
     /// The last completed run asked for speakers and lost them to a failure that another run can fix.
     private(set) var speakerStepFailed = false
+    /// A meeting's notes.
+    private(set) var notes: MeetingNotes?
+    /// Set while notes are being made.
+    private(set) var notesProgress: NotesProgress?
+    /// Why the last try at notes made none.
+    private(set) var notesMessage: String?
     /// Size is known from the moment a file is added; duration only once it has been decoded and transcribed.
     private(set) var fileSize: Int64?
     private(set) var duration: Double?
@@ -62,6 +70,7 @@ final class FileTranscriptionModel {
     }
     var hasResult: Bool { !text.isEmpty }
     var hasWords: Bool { hasResult && !words.isEmpty }
+    var isMakingNotes: Bool { notesProgress != nil }
     /// True when the file's size or date differ from what the last run started on. One that can't be read hasn't changed.
     var changedOnDisk: Bool {
         guard let started else { return false }
@@ -91,6 +100,16 @@ final class FileTranscriptionModel {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let makeSpeakerDiarizer: @MainActor () -> (any SpeakerDiarizing)?
     @ObservationIgnored private var speakerModelSettled = false
+    /// Saved text took the place of the run that is still unwinding, whose end then leaves it shown.
+    @ObservationIgnored private var isSuperseded = false
+    @ObservationIgnored private var notesTask: Task<Void, Never>?
+    /// Counts the tries at notes, so one that was cancelled can't report over the next.
+    @ObservationIgnored private var notesAttempt = 0
+    /// Notes landed while a run was going, when they couldn't be kept.
+    @ObservationIgnored private var hasNotesToKeep = false
+    /// Told when a run, new notes or new speaker names have changed what there is to keep. The first is true for a new
+    /// transcript, the second for a change that was begun while History was paused.
+    @ObservationIgnored var resultChanged: @MainActor (Bool, Bool) -> Void = { _, _ in }
 
     init(
         source: URL, makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
@@ -122,6 +141,11 @@ final class FileTranscriptionModel {
             defer {
                 self.job = nil
                 self.task = nil
+                if self.isSuperseded {
+                    self.isSuperseded = false
+                    self.errorMessage = nil
+                    self.state = .finished
+                }
                 finished()
             }
             do {
@@ -131,6 +155,8 @@ final class FileTranscriptionModel {
                     stage: { [weak self] stage in await self?.apply(stage) })
                 try Task.checkCancellation()
                 self.duration = result.durationSeconds
+                // Notes belong to the transcript they were made from.
+                self.dropNotes()
                 let speechless = result.transcription.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 self.plainText = speechless ? "" : result.transcription.text
                 self.text = result.speakerTurns.isEmpty || speechless ? self.plainText : SpeakerLabeling.text(result.speakerTurns)
@@ -140,16 +166,59 @@ final class FileTranscriptionModel {
                 self.completedWithSpeakers = identifySpeakers
                 self.speakerStepFailed = !speechless && result.speakerStepFailed
                 self.revision += 1
+                self.transcriptRevision += 1
                 self.isUnsaved = !speechless
                 self.state = speechless ? .empty : .finished
+                self.resultChanged(true, false)
             } catch is CancellationError {
                 self.state = .cancelled
+                self.keepNotes()
             } catch {
                 self.state = .failed
                 self.errorMessage = (error as? AudioFileError)?.localizedDescription ?? "Transcription failed. Your original file is unchanged."
+                self.keepNotes()
             }
         }
         return true
+    }
+
+    /// The transcript and notes as they are now, to keep on disk. Nil while the file runs or with no transcript.
+    var meetingText: MeetingText? {
+        guard !isBusy, hasResult else { return nil }
+        return MeetingText(
+            transcript: plainText, words: words, speakerTurns: speakerTurns, speakerNotice: speakerNotice,
+            speakerStepFailed: speakerStepFailed, duration: duration, notes: notes)
+    }
+
+    /// Shows what was saved for a meeting as the run that made it left it. Nothing is transcribed. A run still going is
+    /// cancelled, and the file stays busy until it has returned.
+    func restore(_ saved: MeetingText) {
+        if isBusy {
+            isSuperseded = true
+            cancel()
+        }
+        dropNotes()
+        plainText = saved.transcript
+        var turns = saved.speakerTurns
+        // A name from disk is cleaned as a typed one is.
+        for index in turns.indices {
+            if let name = turns[index].name { turns[index].rename(name) }
+        }
+        text = turns.isEmpty ? saved.transcript : SpeakerLabeling.text(turns)
+        words = saved.words
+        speakerTurns = turns
+        speakerNotice = saved.speakerNotice
+        speakerStepFailed = saved.speakerStepFailed
+        duration = saved.duration
+        notes = saved.notes
+        completedWithSpeakers = true
+        errorMessage = nil
+        // So a recording edited from here on counts as changed.
+        started = Stamp(source)
+        revision += 1
+        transcriptRevision += 1
+        isUnsaved = false
+        if !isSuperseded { state = .finished }
     }
 
     /// Reports a file the decoder doesn't read the same way the decoder would.
@@ -193,15 +262,140 @@ final class FileTranscriptionModel {
         task?.cancel()
     }
 
+    /// The people in the transcript, in number order.
+    var speakers: [TranscriptSpeaker] { Self.speakers(in: speakerTurns) }
+
+    /// A first line shorter than this says too little to tell who is talking.
+    private static let firstLineCharacters = 30
+    /// More than it takes to fill a first line, so a long turn isn't cut into cues from end to end.
+    private static let firstLineWords = 128
+
+    /// Each speaker once. Their first line is their first cue, plus the cues after it, into their later turns if need be,
+    /// until it is long enough to recognise them by.
+    static func speakers(in turns: [SpeakerTurn]) -> [TranscriptSpeaker] {
+        var names: [Int: String?] = [:]
+        var lines: [Int: String] = [:]
+        for turn in turns {
+            if names[turn.speaker] == nil { names.updateValue(turn.name, forKey: turn.speaker) }
+            var line = lines[turn.speaker, default: ""]
+            guard line.count < firstLineCharacters else { continue }
+            for cue in SubtitleFormatter.cues(from: Array(turn.words.prefix(firstLineWords))) {
+                let text = cue.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+                line += line.isEmpty ? text : " " + text
+                if line.count >= firstLineCharacters { break }
+            }
+            lines[turn.speaker] = line
+        }
+        return names.keys.sorted().map { number in
+            TranscriptSpeaker(number: number, name: names[number] ?? nil, firstLine: lines[number] ?? "")
+        }
+    }
+
+    /// Naming needs a labeled transcript that no run is about to replace.
+    var canNameSpeakers: Bool { !speakerTurns.isEmpty && !isBusy && state != .idle }
+
+    /// Calls the speakers of the transcript `transcriptRevision` by `names`, keyed by speaker number. Only the labels change.
+    /// Returns false, changing nothing, when that transcript has been replaced or is about to be.
+    @discardableResult
+    func nameSpeakers(_ names: [Int: String], transcriptRevision: Int) -> Bool {
+        guard transcriptRevision == self.transcriptRevision, canNameSpeakers else { return false }
+        var turns = speakerTurns
+        for index in turns.indices {
+            if let name = names[turns[index].speaker] { turns[index].rename(name) }
+        }
+        guard turns != speakerTurns else { return true }
+        speakerTurns = turns
+        text = SpeakerLabeling.text(turns)
+        revision += 1
+        self.transcriptRevision += 1
+        isUnsaved = true
+        resultChanged(false, false)
+        return true
+    }
+
     func copy() {
-        guard !isBusy, hasResult else { return }
-        copyText(text)
+        guard !isBusy, hasResult, let copied = try? contents.export(as: .text) else { return }
+        copyText(copied)
         markSaved(revision)
     }
 
-    /// The transcript of run `revision` has left the list. A newer one is still unsaved.
-    func markSaved(_ revision: Int) {
-        if revision == self.revision { isUnsaved = false }
+    /// The transcript of run `revision` has left the list. A newer one is still unsaved, and so are notes left out of a
+    /// subtitle file.
+    func markSaved(_ revision: Int, as format: TranscriptFormat = .text) {
+        if revision == self.revision, format == .text || notes == nil { isUnsaved = false }
+    }
+
+    /// Makes notes from the transcript, replacing any there are once the new ones are whole.
+    func makeNotes(using model: any MeetingNotesModel, detector: any LanguageDetector, historyPaused: Bool) {
+        guard !isBusy, hasResult, notesProgress == nil else { return }
+        notesMessage = MeetingNotes.languageRefusal(for: plainText, detector: detector)
+        guard notesMessage == nil else { return }
+        let blocks = speakerTurns.isEmpty ? MeetingNotes.blocks(of: text) : MeetingNotes.blocks(of: speakerTurns)
+        notesProgress = NotesProgress(done: 0, total: MeetingNotes.expectedCalls(forBlocks: blocks.count))
+        notesAttempt += 1
+        let attempt = notesAttempt
+        model.holdNotesModel()
+        notesTask = Task { [weak self] in
+            defer { model.releaseNotesModel() }
+            do {
+                let made = try await MeetingNotes.make(
+                    blocks: blocks,
+                    progress: { done, total in
+                        if let self, attempt == self.notesAttempt { self.notesProgress = NotesProgress(done: done, total: total) }
+                    }, generate: { try await model.generate($0) })
+                guard let self, attempt == self.notesAttempt else { return }
+                self.notes = made
+                self.revision += 1
+                self.isUnsaved = true
+                self.notesProgress = nil
+                if self.isBusy { self.hasNotesToKeep = true }
+                self.resultChanged(false, historyPaused)
+            } catch {
+                guard let self, attempt == self.notesAttempt else { return }
+                self.notesMessage = Self.notesFailure(error)
+                self.notesProgress = nil
+            }
+        }
+    }
+
+    /// Keeps the transcript and any earlier notes.
+    func cancelNotes() {
+        guard notesProgress != nil else { return }
+        stopNotesTask()
+        notesMessage = "Stopped making notes."
+    }
+
+    private func stopNotesTask() {
+        notesTask?.cancel()
+        notesTask = nil
+        notesAttempt += 1
+        notesProgress = nil
+    }
+
+    private func dropNotes() {
+        stopNotesTask()
+        notes = nil
+        notesMessage = nil
+        hasNotesToKeep = false
+    }
+
+    /// A run that left the transcript as it was has ended, so notes that landed during it can be kept.
+    private func keepNotes() {
+        guard hasNotesToKeep else { return }
+        hasNotesToKeep = false
+        resultChanged(false, false)
+    }
+
+    private static func notesFailure(_ error: any Error) -> String {
+        let why: String
+        switch error as? MeetingNotesError {
+        case .emptyTranscript: return "There\u{2019}s nothing to make notes from."
+        case .unreadable: why = " because the model\u{2019}s reply wasn\u{2019}t usable"
+        case .timedOut: why = " because the model took too long"
+        case .modelUnavailable: why = " because the Thorough model didn\u{2019}t load"
+        case nil: why = ""
+        }
+        return "Mouthtype couldn\u{2019}t make notes\(why)."
     }
 
     func save(to destination: URL, as format: TranscriptFormat = .text) throws {
@@ -212,7 +406,7 @@ final class FileTranscriptionModel {
     /// Writes a snapshot. A save that fails leaves the transcript unsaved.
     func save(_ snapshot: TranscriptSnapshot, to destination: URL, as format: TranscriptFormat) throws {
         try snapshot.save(to: destination, as: format)
-        markSaved(snapshot.revision)
+        markSaved(snapshot.revision, as: format)
     }
 
     /// What a saved file of `format` holds.
@@ -223,8 +417,15 @@ final class FileTranscriptionModel {
     func snapshot() -> TranscriptSnapshot? { !isBusy && hasResult ? contents : nil }
 
     private var contents: TranscriptSnapshot {
-        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns, revision: revision)
+        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns, revision: revision, notes: notes)
     }
+}
+
+/// Where a meeting's notes have got to: the calls done and the calls expected.
+struct NotesProgress: Equatable {
+    var done: Int
+    var total: Int
+    var text: String { "Making notes\u{2026} \(min(done + 1, total)) of \(total)" }
 }
 
 /// One transcript and the file it came from, with everything each save format needs.
@@ -235,6 +436,8 @@ struct TranscriptSnapshot {
     let speakerTurns: [SpeakerTurn]
     /// The run that made this text.
     let revision: Int
+    /// A meeting's notes. Only the text format carries them.
+    var notes: MeetingNotes? = nil
     var filename: String { source.lastPathComponent }
     var hasWords: Bool { !text.isEmpty && !words.isEmpty }
 
@@ -242,7 +445,7 @@ struct TranscriptSnapshot {
         guard !text.isEmpty else { throw AudioFileError.empty }
         if format != .text, words.isEmpty { throw AudioFileError.noWordTimings }
         return switch format {
-        case .text: text
+        case .text: notes.map { "\($0.text)\n\nTranscript\n\n\(text)" } ?? text
         case .srt: speakerTurns.isEmpty ? SubtitleFormatter.srt(words: words) : SubtitleFormatter.srt(turns: speakerTurns)
         case .webVTT: speakerTurns.isEmpty ? SubtitleFormatter.vtt(words: words) : SubtitleFormatter.vtt(turns: speakerTurns)
         }

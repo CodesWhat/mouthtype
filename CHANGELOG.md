@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - iCloud sync on Mac, off by default, in builds with iCloud set up. It keeps your spellings, phrases, transforms, Style rules and many settings the same on your Macs through your private iCloud. History, audio, stats and trophies don't sync.
-- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Clear history removes meeting recordings too.
+- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Make notes on the transcript writes a summary and action items with the Thorough model, on your Mac. The transcript and notes are saved, and the Meetings menu opens earlier ones. Delete meeting removes one, and Clear history removes them all.
+- Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript. Names given to a meeting's speakers are saved with the meeting.
 
 ### Changed
 
