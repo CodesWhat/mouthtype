@@ -65,7 +65,7 @@ That's 16 names: four packages, four checksums and a `.sigstore.json` bundle for
 
 A Linux failure doesn't stop the Mac files being signed, and the run still shows red. Use **Re-run failed jobs** first: it reuses the files already built, so anything already attached still matches. A new dispatch skips the Linux build when all eight files are there. If only some are, it rebuilds, and the upload fails on any file that differs instead of overwriting it. A half-finished upload has to be deleted by hand before the re-run.
 
-A tag without Linux packaging scripts is skipped with a notice. Tags up to v0.14.0 that have the scripts would get packages if you dispatched for them.
+A tag without this workflow or the packaging scripts is skipped with a notice, so signing v0.14.0 or older again adds no packages.
 
 ### 4. Stage the public release
 

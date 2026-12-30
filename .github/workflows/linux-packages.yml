@@ -47,9 +47,10 @@ jobs:
             echo "::error::Unexpected release tag '${RELEASE_TAG}'"
             exit 1
           fi
-          for script in packaging/debian/build-deb.sh packaging/debian/test-install.sh packaging/rpm/build-rpm.sh packaging/rpm/test-install.sh; do
-            if [ ! -f "${script}" ]; then
-              echo "::notice::${RELEASE_TAG} has no Linux packaging (${script} is missing), so no packages are built"
+          # A tag from before this workflow never shipped packages, so signing it again must not add any.
+          for file in .github/workflows/linux-packages.yml packaging/debian/build-deb.sh packaging/debian/test-install.sh packaging/rpm/build-rpm.sh packaging/rpm/test-install.sh; do
+            if [ ! -f "${file}" ]; then
+              echo "::notice::${RELEASE_TAG} has no Linux packaging (${file} is missing), so no packages are built"
               echo "build=false" >> "${GITHUB_OUTPUT}"
               exit 0
             fi

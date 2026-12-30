@@ -19,8 +19,9 @@ NAMES = [
     'mouthtype-linux-1.2.3-1.fc44.x86_64.rpm',
     'mouthtype-linux-desktop-1.2.3-1.fc44.noarch.rpm',
 ]
-SCRIPTS = ['packaging/debian/build-deb.sh', 'packaging/debian/test-install.sh',
-           'packaging/rpm/build-rpm.sh', 'packaging/rpm/test-install.sh']
+NEEDED = ['.github/workflows/linux-packages.yml',
+          'packaging/debian/build-deb.sh', 'packaging/debian/test-install.sh',
+          'packaging/rpm/build-rpm.sh', 'packaging/rpm/test-install.sh']
 # Stands in for gh: answers `api` from a release fixture through the real jq, and records uploads.
 FAKE_GH = '''#!/usr/bin/env bash
 set -euo pipefail
@@ -157,9 +158,9 @@ class PlanTests(FakeGitHub):
         super().setUp()
         self.source = self.directory / 'source'
         (self.source / 'packaging').mkdir(parents=True)
-        for script in SCRIPTS:
-            path = self.source / script
-            path.parent.mkdir(exist_ok=True)
+        for name in NEEDED:
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('')
         self.publish([])
         self.version('1.2.3')
@@ -203,11 +204,15 @@ class PlanTests(FakeGitHub):
         self.assertNotIn('\ninjected', result.stdout)
 
     def test_tag_without_packaging_is_skipped_with_a_message(self):
-        (self.source / SCRIPTS[2]).unlink()
-        result, output = self.plan('v1.2.3')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, {'build': 'false'})
-        self.assertIn('has no Linux packaging', result.stdout)
+        # The workflow is missing from releases made before packages were published.
+        for name in NEEDED:
+            with self.subTest(name):
+                (self.source / name).unlink()
+                result, output = self.plan('v1.2.3')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, {'build': 'false'})
+                self.assertIn(f'has no Linux packaging ({name} is missing)', result.stdout)
+                (self.source / name).write_text('')
 
     def test_complete_release_is_not_rebuilt_but_a_partial_one_is(self):
         assets = [{'name': name + suffix, 'state': 'uploaded'} for name in NAMES for suffix in ('', '.sha256')]
@@ -261,10 +266,10 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertRegex(action, '@[0-9a-f]{40}$')
             self.assertIn(action, desktop)
 
-    def test_the_packaging_scripts_the_plan_looks_for_exist(self):
-        for script in SCRIPTS:
-            self.assertTrue((ROOT / script).is_file(), script)
-            self.assertIn(script, run_script('plan', 'Decide what to build'))
+    def test_the_files_the_plan_looks_for_exist(self):
+        for name in NEEDED:
+            self.assertTrue((ROOT / name).is_file(), name)
+            self.assertIn(name, run_script('plan', 'Decide what to build'))
 
 
 if __name__ == '__main__':
