@@ -86,7 +86,7 @@ import UniformTypeIdentifiers
 
     /// AppKit gives a button titled Cancel the Escape key and leaves the alert with no default. This makes it the default
     /// and keeps Escape, through a button that is never drawn.
-    private static func makeCancelDefault(_ alert: NSAlert) {
+    static func makeCancelDefault(_ alert: NSAlert) {
         let cancel = alert.buttons[0]
         cancel.keyEquivalent = "\r"
         alert.layout()
@@ -280,11 +280,7 @@ struct FileTranscriptionView: View {
                 .frame(width: 36, height: 36)
                 .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.c1)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model?.filename ?? "No file chosen")
-                    .font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(model == nil ? DesignPalette.ink2 : DesignPalette.ink)
-                    // A long name stops at one line beside a list, and three without, so the card doesn't push the transcript out.
-                    .lineLimit(listed ? 1 : 3).truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true).help(model?.filename ?? "")
+                FileTranscriptionName(filename: model?.filename)
                 Text(detail).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -328,11 +324,17 @@ struct FileTranscriptionView: View {
         }
     }
 
+    /// The box as it shows for the file on screen. One that always identifies speakers leaves the saved choice alone.
+    var speakersBox: (isOn: Bool, isDisabled: Bool, help: String) {
+        let always = queue.shown?.alwaysIdentifiesSpeakers == true
+        return (always || queue.identifySpeakers, always || queue.isBusy, always ? "Always on for meeting recordings." : "")
+    }
+
     private var speakersRow: some View {
         HStack(spacing: 10) {
-            Toggle("Identify speakers", isOn: Binding(get: { queue.identifySpeakers }, set: { queue.setIdentifySpeakers($0) }))
-                .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.body)).fixedSize().disabled(queue.isBusy)
-                .accessibilityIdentifier("file-speakers")
+            Toggle("Identify speakers", isOn: Binding(get: { speakersBox.isOn }, set: { queue.setIdentifySpeakers($0) }))
+                .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.body)).fixedSize().disabled(speakersBox.isDisabled)
+                .help(speakersBox.help).accessibilityIdentifier("file-speakers")
             Text("Labels who is talking. The first time, it downloads a \(ModelDownloadFormat.size(FluidSpeakerDiarizer.downloadBytes)) model.")
                 .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -383,6 +385,9 @@ struct FileTranscriptionView: View {
             DesignHairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    ForEach([queue.unlistedNote, queue.shown?.note].compactMap { $0 }, id: \.self) { note in
+                        noticeText(note, failed: false).accessibilityIdentifier("file-note")
+                    }
                     if let reason = queue.pauseReason {
                         noticeText(reason, failed: false).accessibilityIdentifier("file-paused-reason")
                     }
@@ -439,5 +444,16 @@ struct FileTranscriptionView: View {
         case .finished: return model.speakerNotice.map { ($0, false) }
         case .idle, .preparing, .downloadingSpeakerModel, .transcribing, .identifyingSpeakers: return nil
         }
+    }
+}
+
+/// The shown file's name on one line. A long one loses its middle, and the tooltip has all of it.
+struct FileTranscriptionName: View {
+    let filename: String?
+
+    var body: some View {
+        Text(filename ?? "No file chosen")
+            .font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(filename == nil ? DesignPalette.ink2 : DesignPalette.ink)
+            .lineLimit(1).truncationMode(.middle).help(filename ?? "")
     }
 }

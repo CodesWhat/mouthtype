@@ -314,7 +314,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - While history is paused, **Resume history** on Home turns saving back on.
 - **History and storage > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
 - **History and storage > Remove imported history…** shows once you've imported something. It deletes the imported takes after a confirmation and leaves your own.
-- **History and storage > Clear history…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
+- **History and storage > Clear history…** removes the text and saved audio of every take, and every meeting recording, after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
 - **Files and automation > Run a script** runs a script you pick when a recording starts, stops and finishes. **Choose…** picks the file and **Remove** clears it. **Include the text** is off by default, needs a script, and turns off again when you remove the script or choose another. Mouthtype doesn't wait for the script. If it can't run it, the row says so. The script can send what it gets elsewhere. Some terminal password prompts look like ordinary text, so don't dictate passwords. See [run a script](AUTOMATION.md#run-a-script).
 
 ### Import history

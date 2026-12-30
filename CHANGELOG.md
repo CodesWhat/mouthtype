@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Clear history removes meeting recordings too.
+
 ### Changed
 
 - On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.

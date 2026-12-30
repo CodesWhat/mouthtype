@@ -78,8 +78,10 @@ enum StatusIcon: CaseIterable {
     /// but only while dictation input isn't listening.
     static func resolve(
         phase: DictationController.Phase, engineFailed: Bool, microphoneAllowed: Bool, accessibilityGranted: Bool,
-        inputListening: Bool = false
+        inputListening: Bool = false, meetingRecording: Bool = false
     ) -> StatusIcon {
+        // A meeting being recorded is never hidden behind a warning.
+        if meetingRecording { return .recording }
         if engineFailed || !microphoneAllowed || (!accessibilityGranted && !inputListening) { return .unavailable }
         switch phase {
         case .idle: return .idle

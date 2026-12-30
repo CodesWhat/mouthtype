@@ -18,6 +18,7 @@ const routes = [
   "/maintainers/mac-evaluations",
   "/maintainers/release-inventory",
   "/maintainers/releasing",
+  "/meeting-recording",
   "/privacy-and-data",
   "/privacy-and-data/saved-audio",
   "/reference/known-limits",

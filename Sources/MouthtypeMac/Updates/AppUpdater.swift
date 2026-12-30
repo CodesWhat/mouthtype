@@ -22,9 +22,17 @@ import Observation
 struct UpdateInstallHold: Equatable {
     var waitingFiles = false
     var unsavedTranscripts = false
+    /// A meeting that is starting or recording.
+    var meeting = false
 
     /// What the user has to do before the install can go. Nil when nothing holds it.
     var advice: String? {
+        let call = meeting ? "Stop the meeting recording before the update installs." : nil
+        let lines = [call, filesAdvice].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    private var filesAdvice: String? {
         switch (waitingFiles, unsavedTranscripts) {
         case (true, true): "Finish or remove the waiting files, and copy or save the transcripts, before the update installs."
         case (true, false): "Finish or remove the waiting files before the update installs."
