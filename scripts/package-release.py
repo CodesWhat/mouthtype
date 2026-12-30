@@ -2,6 +2,7 @@
 """Build and notarize a ZIP and a DMG installer from a clean, exact release tag without launching the app."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from xml.parsers.expat import ExpatError
 
 
 def run(args, *, cwd=None, timeout=60, log=None):
@@ -110,13 +112,7 @@ def verify_app(app, output, label):
     run(['spctl', '--assess', '--type', 'execute', '--verbose=2', str(app)], log=output / f'{label}-gatekeeper.log')
 
 
-def dmg_identity(codesign_output, app):
-    """The identity to sign the DMG with: MOUTHTYPE_SIGN_IDENTITY, else the app's own certificate SHA-1."""
-    if not any(line.startswith('Authority=Developer ID Application:') for line in codesign_output.splitlines()):
-        raise RuntimeError('A CodesWhat Developer ID signature is required')
-    override = os.environ.get('MOUTHTYPE_SIGN_IDENTITY')
-    if override:
-        return override
+def app_certificate_sha1(app):
     with tempfile.TemporaryDirectory(prefix='mouthtype-cert-') as temporary:
         prefix = Path(temporary) / 'cert'
         run(['codesign', '-d', f'--extract-certificates={prefix}', str(app)])
@@ -124,6 +120,53 @@ def dmg_identity(codesign_output, app):
         if not leaf.is_file():
             raise RuntimeError('Could not read the app signing certificate')
         return hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
+
+
+def icloud_module():
+    spec = importlib.util.spec_from_file_location('icloud_entitlements',
+                                                  Path(__file__).with_name('icloud-entitlements.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def verify_icloud(app):
+    """An app with an embedded profile or any iCloud entitlement needs both, matching, for Production."""
+    shown = run(['codesign', '-d', '--entitlements', '-', '--xml', str(app)])
+    try:
+        entitlements = plistlib.loads(shown.encode())
+    except (ValueError, ExpatError):
+        entitlements = None
+    # The app always claims the microphone, so a result without it is a failed read, not "no iCloud".
+    if not isinstance(entitlements, dict) or 'com.apple.security.device.audio-input' not in entitlements:
+        raise RuntimeError("Could not read the app's entitlements")
+    claimed = {key: value for key, value in entitlements.items() if 'icloud' in key or 'ubiquity' in key}
+    embedded = app / 'Contents/embedded.provisionprofile'
+    if not claimed and not embedded.is_file():
+        return
+    if not embedded.is_file():
+        raise RuntimeError('The app has iCloud entitlements but no embedded provisioning profile')
+    if not claimed:
+        raise RuntimeError('The app has an embedded provisioning profile but no iCloud entitlements')
+    icloud = icloud_module()
+    expected = icloud.icloud_entitlements('Production')
+    wrong = sorted({key for key, value in expected.items() if entitlements.get(key) != value}
+                   | (claimed.keys() - expected.keys()))
+    if wrong:
+        raise RuntimeError(f'The app has wrong iCloud entitlements: {", ".join(wrong)}')
+    warning = icloud.check_profile(icloud.decode_profile(embedded), 'Production', app_certificate_sha1(app))
+    if warning:
+        print(f'warning: {warning}', flush=True)
+
+
+def dmg_identity(codesign_output, app):
+    """The identity to sign the DMG with: MOUTHTYPE_SIGN_IDENTITY, else the app's own certificate SHA-1."""
+    if not any(line.startswith('Authority=Developer ID Application:') for line in codesign_output.splitlines()):
+        raise RuntimeError('A CodesWhat Developer ID signature is required')
+    override = os.environ.get('MOUTHTYPE_SIGN_IDENTITY')
+    if override:
+        return override
+    return app_certificate_sha1(app)
 
 
 def create_update_archive(app, archive):
@@ -259,6 +302,7 @@ def main():
     if 'Authority=Developer ID Application:' not in identity or 'TeamIdentifier=3524374A2S' not in identity:
         raise RuntimeError('A CodesWhat Developer ID signature is required')
     run(['codesign', '--verify', '--deep', '--strict', str(app)])
+    verify_icloud(app)
     upload = output / 'notarization-upload.zip'
     run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(upload)], timeout=180)
     print('Submitting the signed app to Apple', flush=True)

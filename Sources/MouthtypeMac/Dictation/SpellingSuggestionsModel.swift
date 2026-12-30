@@ -73,6 +73,8 @@ struct DismissedSuggestions: Codable, Equatable {
     /// The inputs the last finished run saw. An identical read (same take count, newest take and rules) reuses its result.
     @ObservationIgnored private var lastRun: Computed?
     @ObservationIgnored private var undoTask: Task<Void, Never>?
+    /// How long Undo stays up. Tests shorten it.
+    @ObservationIgnored var undoDuration = Duration.seconds(8)
 
     struct Computed: Sendable {
         var records: [TakeRecord]
@@ -229,6 +231,10 @@ struct DismissedSuggestions: Codable, Equatable {
             clearUndo()
             error = FileVocabulary.WriteError.staleUndo.errorDescription
             startReload()
+        } catch let busy as LibraryLock.Busy {
+            error = busy.localizedDescription
+            // The wait for the lock came out of the time there is to try again.
+            setUndo(undo)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -256,8 +262,8 @@ struct DismissedSuggestions: Codable, Equatable {
     private func setUndo(_ value: Undo) {
         undo = value
         undoTask?.cancel()
-        undoTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(8))
+        undoTask = Task { @MainActor [weak self, undoDuration] in
+            try? await Task.sleep(for: undoDuration)
             guard !Task.isCancelled else { return }
             self?.undo = nil
         }

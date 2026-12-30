@@ -129,8 +129,8 @@ Choose **Hold to talk** or **Press to toggle** under Recording behavior beside t
 - Toggle starts on one press, ignores release while you speak and finishes on the next press.
 - Your chosen key stays the same.
 - Caps Lock keeps its existing toggle behavior in either mode; its system state may also change.
-- <kbd>Escape</kbd> cancels unless Escape itself is your chosen shortcut. Use Cancel Dictation in the menu in that case.
-- The pill and menu retain Stop and Cancel. Once the take is processing, clicking the pill cancels it, and so does Escape.
+- <kbd>Escape</kbd> cancels unless Escape itself is your chosen shortcut. Use Cancel Dictation in the menu in that case. Without Accessibility, <kbd>Escape</kbd> on its own still cancels when your shortcut is Escape with ⌘, ⌥ or ⌃.
+- The pill and menu retain Stop and Cancel. Once the take is processing, clicking the pill cancels it. <kbd>Escape</kbd> cancels it too when Mouthtype has Accessibility access.
 
 > [!NOTE]
 > Changing behavior cancels an active recording instead of inserting it, and Settings says so under the row when it happens. If the listener cannot change mode, the previous mode remains saved and Settings shows the error.
@@ -144,6 +144,7 @@ Without Accessibility access, the shortcut still works when it's a key with ⌘,
 - Hold mode: keep the button down while speaking and release to finish. A press shorter than the minimum hold is discarded.
 - Toggle mode: click once to start and again to finish.
 - It follows the same guards as the keyboard shortcut. A press made while a key or modifier is down is ignored, <kbd>Escape</kbd> cancels, and another key typed early in a hold discards it.
+- While you hold one of them to dictate, the other is ignored. Either one stops a hands-free take, and a double-tap has to use the same one twice.
 - While it is set, Mouthtype consumes only that button's presses, releases and drags, so the button no longer reaches other apps. Left and right clicks, scrolling and every other button are untouched, and with None nothing is listened to.
 - It uses the Accessibility permission Mouthtype already needs for the shortcut. No new permission is requested.
 - Changing the button cancels an active recording, and Settings says so under the row when it happens. If the listener cannot start, the previous choice remains saved and Settings shows the error.

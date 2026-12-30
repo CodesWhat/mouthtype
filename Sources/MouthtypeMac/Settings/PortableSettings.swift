@@ -88,6 +88,7 @@ import MouthtypeCore
             AchievementStore.counterDaysKey: "Achievement progress.",
             SettingsModel.sidebarHiddenKey: "This Mac's window layout.",
             "AppleActionOnDoubleClick": "A macOS setting the app only reads.",
+            SyncPreference.key: "A file must not turn on iCloud sync.",
             SettingsSync.readKey: "Sync bookkeeping.",
             StyleSync.lostKey: "Sync bookkeeping.",
         ]
@@ -820,7 +821,7 @@ import MouthtypeCore
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
             toggle(
                 "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,
-                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1) }),
+                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1, isSeen: false) }),
         ]
     }
 

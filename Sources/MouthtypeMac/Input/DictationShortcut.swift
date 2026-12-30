@@ -84,6 +84,11 @@ struct ShortcutMatcher: Sendable {
     private var state = ModifierState()
     private var blocked = false
 
+    /// Any of a modifier shortcut's own keys is down, whether or not they add up to the shortcut.
+    func anyKeyDown(of shortcut: DictationShortcut) -> Bool {
+        state.held.contains { $0 == shortcut.keyCode || DictationShortcut.modifierFlag(for: $0) & shortcut.modifiers != 0 }
+    }
+
     mutating func update(_ sample: TapSample, shortcut: DictationShortcut) -> Bool {
         guard sample.userData != SyntheticEvents.stamp, !sample.isAutorepeat else { return held }
         if sample.kind == .flagsChanged { state.apply(keyCode: sample.keyCode, flags: sample.flags) }

@@ -34,7 +34,9 @@ import Testing
         state.dictionaryError = "The dictionary file couldn't be read."
         state.phrasesError = "The phrases file couldn't be read."
         state.latency = LatencySummary(takes: 8, speechMs: 210, cleanupMs: nil, insertMs: 30, keyUpToInsertedMs: nil)
-        let actions = SettingsActions(cleaner: PanelCleaner(), diagnostics: state, updater: AppUpdater(driver: PanelUpdates(), activity: { .idle }))
+        let actions = SettingsActions(
+            cleaner: PanelCleaner(), diagnostics: state, updater: AppUpdater(driver: PanelUpdates(), activity: { .idle }),
+            sync: SyncSettings(owner: FakeSync(isOn: true)))
         return Full(fixture: fixture, model: model, actions: actions)
     }
 
@@ -82,6 +84,7 @@ import Testing
             "SettingsModalView", "SettingsGeneralPage", "SettingsMacPage", "SettingsAdvancedPage", "SettingsDiagnosticsView",
             "MicrophoneSettingsSection", "LivePreviewSettingsRow", "HistoryDataSection", "AudioRetentionSection", "HistoryImportViews",
             "SendAfterInsertSection", "TypedDeliverySection", "FormattedPasteSection", "DictationHookSection", "SettingsFileViews",
+            "SyncSettingsSection",
         ] {
             let text = try String(contentsOf: settings.appending(path: file + ".swift"), encoding: .utf8)
             for old in ["DesignRow(", "DesignSection(", "ModalToggleRow("] { #expect(!text.contains(old), "\(file) draws \(old)") }

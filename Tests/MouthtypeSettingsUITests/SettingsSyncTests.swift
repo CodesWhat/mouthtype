@@ -14,11 +14,17 @@ actor Cloud: SyncTransport {
     var fetches = 0
     var sends = 0
     var isDown = false
+    private var losesReply = false
     var duringFetch: (@Sendable () async throws -> Void)?
+    var duringSend: (@Sendable () async throws -> Void)?
 
     func during(fetch: @escaping @Sendable () async throws -> Void) { duringFetch = fetch }
 
+    func during(send: @escaping @Sendable () async throws -> Void) { duringSend = send }
+
     func set(isDown: Bool) { self.isDown = isDown }
+    /// The next send is saved, and the sender doesn't hear of it.
+    func loseReply() { losesReply = true }
     func put(_ record: SyncRecord, at id: SyncID) { records[id] = record }
 
     func fetch() async throws -> [SyncID: SyncRecord] {
@@ -30,10 +36,15 @@ actor Cloud: SyncTransport {
 
     func send(_ sends: [SyncSend]) async throws -> Set<SyncID> {
         self.sends += 1
+        try await duringSend?()
         var accepted: Set<SyncID> = []
         for send in sends where records[send.id] == send.expected {
             records[send.id] = send.record
             accepted.insert(send.id)
+        }
+        if losesReply {
+            losesReply = false
+            throw Offline()
         }
         return accepted
     }
@@ -143,8 +154,6 @@ struct Hooked: SyncArea {
     }
 
     func erasePreferences() {
-        // As after a relaunch: `refresh()` doesn't reload this list.
-        model.setAutoDetectLanguages(DictationLanguageSetting.macCandidates())
         defaults.removePersistentDomain(forName: fixture.suite)
         model.refresh()
     }
@@ -197,6 +206,9 @@ func newer(_ json: String?, than older: SyncRecord? = nil) -> SyncRecord {
 
 private let controlOption: UInt64 = 0x40000 | 0x80000
 
+/// The automatic-send settings, which stay on each Mac.
+private let sendNames: Set<String> = ["send.shortcut", "send.apps", "send.byVoicePhrases", "send.byVoice"]
+
 @MainActor @Suite(.serialized) struct SettingsSyncTests {
     private let cloud = Cloud()
     private let clock = Clock()
@@ -221,8 +233,9 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         let values = changed.values()
         changed.tearDown()
         let unset = TestDefaults.make("unset")
-        // The style rules and contexts are kinds of their own.
-        #expect(SettingsSync.settings.map(\.name) == PortableSettings.all.map(\.name).filter { $0 != "style.appRules" && $0 != "style.contexts" })
+        // The style rules and contexts are kinds of their own, and automatic sending stays on each Mac.
+        let notSynced = sendNames.union(["style.appRules", "style.contexts"])
+        #expect(SettingsSync.settings.map(\.name) == PortableSettings.all.map(\.name).filter { !notSynced.contains($0) })
         for setting in PortableSettings.all {
             let cloud = Cloud()
             let a = try Mac(cloud, clock), b = try Mac(cloud, clock)
@@ -232,7 +245,8 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
             #expect(setting.apply(new, a.model) == nil, "\(setting.name)")
             try await syncAll(a, b)
             guard SettingsSync.settings.contains(where: { $0.name == setting.name }) else {
-                #expect(await cloud.records[id(setting.name)] == nil && b.value(setting.name) == a.value(setting.name), "\(setting.name)")
+                let expected = sendNames.contains(setting.name) ? old : a.value(setting.name)
+                #expect(await cloud.records[id(setting.name)] == nil && b.value(setting.name) == expected, "\(setting.name)")
                 continue
             }
             #expect(b.value(setting.name) == a.value(setting.name), "\(setting.name)")
@@ -370,7 +384,7 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         #expect(ToneShortcut.current(.formal, in: b.defaults) == .controlOption && ShortcutSettings.load(b.defaults)?.keyCode == 96)
     }
 
-    enum Blocker: CaseIterable { case busyApp, fileQueue, draft }
+    enum Blocker: CaseIterable { case busyApp, fileQueue, draft, spokenDraft }
 
     private func block(_ mac: Mac, _ blocker: Blocker, _ isBlocked: Bool) {
         switch blocker {
@@ -382,12 +396,15 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
             } else {
                 mac.model.discardUnsavedDraft()
             }
+        case .spokenDraft: mac.model.spokenSendDraft = isBlocked ? "typed" : nil
         }
     }
 
     @Test(arguments: Blocker.allCases, [false, true])
     private func nothingIsAppliedWhileBlocked(_ blocker: Blocker, afterTheFirstCheck: Bool) async throws {
         let a = try mac(), b = try mac()
+        // Its phrases field only shows, and only counts, with this on.
+        b.model.setSpokenSendEnabled(true)
         try await syncAll(a, b)
         a.model.setFillers(false)
         try await a.sync()
@@ -659,65 +676,80 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         #expect(TextFontPreference.current(b.defaults) == .systema)
     }
 
-    @Test(arguments: [
-        ("send.byVoicePhrases", "[\"a,b\"]", "send.byVoice", "true"),
-        ("send.shortcut", "\"hyperReturn\"", "send.apps", "[\"test.send\"]"),
-        ("send.shortcut", "\"hyperReturn\"", "send.byVoice", "true"),
-    ])
-    func aSettingDoesntTurnOnWithoutTheOneItNeeds(_ needed: String, _ unfit: String, _ name: String, _ json: String) async throws {
-        let a = try mac("a")
-        try await a.sync()
-        let unset = try #require(a.value(name))
-        await cloud.put(newer(unfit), at: id(needed))
-        await cloud.put(newer(json), at: id(name))
-        for _ in 0..<2 { #expect(try await a.sync().refused == [id(needed), id(name)]) }
-        #expect(a.value(name) == unset)
+    /// A new `send.` setting fails here until someone decides whether it syncs: one that stays goes in `sendNames` and
+    /// `SettingsSync`, one that syncs in `synced`.
+    @Test func everySendSettingHasBeenDecided() {
+        let synced: Set<String> = []
+        #expect(Set(PortableSettings.all.map(\.name).filter { $0.hasPrefix("send.") }) == sendNames.union(synced))
     }
 
-    /// Turning one off needs nothing.
-    @Test func aSettingStillTurnsOffWithoutTheOneItNeeds() async throws {
-        let a = try mac("a")
-        a.model.setSpokenSendEnabled(true)
-        a.model.addSendAfterInsert(bundleID: "test.send")
-        try await a.sync()
-        let records = await cloud.records
-        for (name, json) in [("send.byVoicePhrases", "[\"a,b\"]"), ("send.byVoice", "false"), ("send.shortcut", "\"hyperReturn\""), ("send.apps", "[]")] {
-            await cloud.put(newer(json, than: records[id(name)]), at: id(name))
-        }
-        try await a.sync()
-        #expect(a.value("send.byVoice") == .bool(false) && a.value("send.apps") == .array([]))
-    }
-
-    @Test func takingAppsOffTheSendListNeedsNoShortcut() async throws {
-        let a = try mac("a")
+    @Test func automaticSendingStaysOnEachMac() async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.model.setSendChord(.controlReturn)
         a.model.addSendAfterInsert(bundleID: "test.one")
-        a.model.addSendAfterInsert(bundleID: "test.two")
+        a.model.setSpokenSendPhrases("ship it")
+        a.model.setSpokenSendEnabled(true)
+        b.model.addSendAfterInsert(bundleID: "test.two")
+        b.model.setSpokenSendPhrases("off you go")
+        let mine = sendNames.map { a.value($0) }, theirs = sendNames.map { b.value($0) }
+        for (first, second) in zip(mine, theirs) { #expect(first != nil && second != nil) }
+        try await syncAll(a, b)
+        #expect(await cloud.records.keys.allSatisfy { !sendNames.contains($0.key) })
+        #expect(sendNames.map { a.value($0) } == mine)
+        #expect(sendNames.map { b.value($0) } == theirs)
+        try await expectSettled(a, b)
+    }
+
+    @Test func sendRecordsAlreadyInICloudAreLeftAlone() async throws {
+        let a = try mac("a")
+        let values = sendNames.map { a.value($0) }
+        for (name, json) in [
+            ("send.shortcut", "\"controlReturn\""), ("send.apps", "[\"test.send\"]"), ("send.byVoicePhrases", "[\"ship it\"]"),
+            ("send.byVoice", "true"),
+        ] {
+            await cloud.put(newer(json), at: id(name))
+        }
+        let records = await cloud.records
+        #expect(try await a.sync().refused.isEmpty)
+        let sends = await cloud.sends
+        #expect(try await a.sync() == SyncReport())
+        #expect(await cloud.sends == sends)
+        #expect(sendNames.map { a.value($0) } == values)
+        // Nor does a choice made here afterwards replace them.
+        a.model.setSpokenSendEnabled(true)
+        a.model.addSendAfterInsert(bundleID: "test.one")
+        try await expectSettled(a)
+        for (name, record) in records { #expect(await cloud.records[name] == record) }
+    }
+
+    @Test func aListTakesAddedAndRemovedApps() async throws {
+        let a = try mac("a")
+        a.model.addTypedDelivery(bundleID: "test.one")
+        a.model.addTypedDelivery(bundleID: "test.two")
         try await a.sync()
         var records = await cloud.records
-        await cloud.put(newer("\"hyperReturn\"", than: records[id("send.shortcut")]), at: id("send.shortcut"))
-        await cloud.put(newer("[\"test.two\",\"test.zed\"]", than: records[id("send.apps")]), at: id("send.apps"))
-        #expect(try await a.sync().refused == [id("send.shortcut"), id("send.apps")])
-        #expect(a.value("send.apps") == .array([.string("test.one"), .string("test.two")]))
+        await cloud.put(newer("[\"test.two\",\"test.zed\"]", than: records[id("delivery.typedApps")]), at: id("delivery.typedApps"))
+        #expect(try await a.sync().refused.isEmpty)
+        #expect(a.value("delivery.typedApps") == .array([.string("test.two"), .string("test.zed")]))
         records = await cloud.records
-        await cloud.put(newer("[\"test.two\"]", than: records[id("send.apps")]), at: id("send.apps"))
-        #expect(try await a.sync().refused == [id("send.shortcut")])
-        #expect(a.value("send.apps") == .array([.string("test.two")]))
+        await cloud.put(newer("[\"test.two\"]", than: records[id("delivery.typedApps")]), at: id("delivery.typedApps"))
+        #expect(try await a.sync().refused.isEmpty)
+        #expect(a.value("delivery.typedApps") == .array([.string("test.two")]))
     }
 
-    /// The only change the plan holds is held back, so nothing is done. A later one that goes through is worked out as usual.
+    /// The only change the plan holds is refused, so nothing is done. A later one that goes through is worked out as usual.
     @Test func aChangeThatIsHeldBackTouchesNothing() async throws {
         let a = try mac("a")
         try await a.sync()
         a.model.keepInstructions(StyleInstructionsEditor.global, "x ", saved: "x")
         let refreshes = a.model.refreshCount
-        await cloud.put(newer("\"hyperReturn\""), at: id("send.shortcut"))
-        await cloud.put(newer("true"), at: id("send.byVoice"))
+        await cloud.put(newer("\"hologram\""), at: id("pill.style"))
         try await a.sync()
         #expect(a.model.refreshCount == refreshes && !a.model.instructionDrafts.isEmpty)
         await cloud.put(newer("false"), at: id("cleanup.removeFillers"))
         try await a.sync()
         #expect(!CleanupSettings.load(a.defaults).fillers && a.model.instructionDrafts.isEmpty)
-        #expect(a.value("send.byVoice") == .bool(false))
+        #expect(PillSkinPreference.current(a.defaults) == .classic)
     }
 
     @Test func nothingToChangeTouchesNothing() async throws {
@@ -1019,5 +1051,131 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         try await a.runner.notice()
         #expect(await cloud.fetches == 1)
         #expect(await cloud.records[id("cleanup.removeFillers")] != nil)
+    }
+
+    @Test func anEditIsDatedFromBeforeItsReadWaited() async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.setFillers(false)
+        let clock = clock
+        let heldUntil = OSAllocatedUnfairLock<Date?>(initialState: nil)
+        a.hooks.on(.afterRead) {
+            let later = clock.now()
+            heldUntil.withLock { $0 = later }
+        }
+        try await a.runner.notice()
+        let later = try #require(heldUntil.withLock { $0 })
+        let editedAt = try #require(a.memory?.entries[id("cleanup.removeFillers")]?.record.editedAt)
+        #expect(editedAt < Int64(later.timeIntervalSince1970 * 1000))
+    }
+
+    /// Starts a notice during A's wait on iCloud and holds its read until well after the wait, so a run that didn't wait for
+    /// it would be saved over.
+    @Test(arguments: [false, true], [false, true])
+    func whatARunSavesAfterAWaitIsntSavedOver(duringSend: Bool, isLost: Bool) async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.model.setFillers(false)
+        try await syncAll(a, b)
+        b.model.setNumbers(false)
+        try await b.sync()
+        a.model.setFillers(true)
+        let runner = a.runner!
+        let calls = OSAllocatedUnfairLock(initialState: 0), isRead = OSAllocatedUnfairLock(initialState: false)
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        let notice = OSAllocatedUnfairLock<Task<Void, any Error>?>(initialState: nil)
+        let cloud = cloud
+        let typed: @Sendable () async throws -> Void = { @MainActor in
+            guard calls.next() == 1 else { return }
+            a.model.setFillers(false)
+            a.model.setLevel(.medium)
+            a.hooks.on(.afterRead) {
+                isRead.withLock { $0 = true }
+                // The next read comes before the follow-up fetch, and would take the edits in again if they'd been saved over.
+                a.hooks.on(.beforeRead) {
+                    checks.withLock { $0 += 1 }
+                    for (name, value) in [("cleanup.removeFillers", "false"), ("cleanup.level", "\"medium\"")] {
+                        #expect(a.memory?.entries[id(name)]?.record.value == SyncValue(Data(value.utf8)), "\(name)")
+                    }
+                    // A lost send was saved by iCloud all the same.
+                    if duringSend, isLost { #expect(await cloud.records[id("cleanup.removeFillers")]?.value == SyncValue(Data("true".utf8))) }
+                }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            let started = Task { try await runner.notice() }
+            notice.withLock { $0 = started }
+            for _ in 0..<200 where !isRead.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(isRead.withLock { $0 }, "the notice wasn't taken in during the wait")
+            if isLost {
+                if duringSend { await cloud.loseReply() } else { throw Cloud.Offline() }
+            }
+        }
+        if duringSend { await cloud.during(send: typed) } else { await cloud.during(fetch: typed) }
+        try await a.sync()
+        try await notice.withLock { $0 }?.value
+        #expect(checks.withLock { $0 } == 1)
+        let records = await cloud.records
+        for (name, value) in [("cleanup.removeFillers", "false"), ("cleanup.level", "\"medium\""), ("cleanup.formatNumbers", "false")] {
+            #expect(records[id(name)]?.value == SyncValue(Data(value.utf8)), "\(name)")
+            #expect(a.memory?.entries[id(name)]?.record == records[id(name)], "\(name)")
+            #expect(a.memory?.entries[id(name)]?.isShared == true, "\(name)")
+        }
+    }
+
+    @Test(arguments: Ending.allCases, [false, true])
+    private func aNoticeEndedWhileTheRunWaitsSavesNothing(_ ending: Ending, duringSend: Bool) async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.setFillers(false)
+        let runner = a.runner!
+        let calls = OSAllocatedUnfairLock(initialState: 0), isRead = OSAllocatedUnfairLock(initialState: false)
+        let saved = OSAllocatedUnfairLock<SyncMemory?>(initialState: nil)
+        let typed: @Sendable () async throws -> Void = { @MainActor in
+            guard calls.next() == 1 else { return }
+            a.model.setLevel(.medium)
+            a.hooks.on(.afterRead) {
+                if ending == .turnOff { await runner.turnOff() } else { try await runner.reset() }
+                let memory = a.memory
+                saved.withLock { $0 = memory }
+                isRead.withLock { $0 = true }
+            }
+            try await runner.notice()
+            #expect(isRead.withLock { $0 }, "the notice wasn't taken in during the wait")
+        }
+        if duringSend { await cloud.during(send: typed) } else { await cloud.during(fetch: typed) }
+        try await a.sync()
+        #expect(calls.withLock { $0 } == 1)
+        #expect(a.memory == saved.withLock { $0 })
+        #expect((a.memory == nil) == (ending == .reset))
+    }
+
+    /// Noticed while the run writes, so it's only queued until the send gives it a wait to be taken in.
+    @Test func aNoticeQueuedBeforeASendIsTakenInAsItWaits() async throws {
+        let a = try mac("a")
+        a.model.setFillers(false)
+        let runner = a.runner!
+        let calls = OSAllocatedUnfairLock(initialState: 0), isSaved = OSAllocatedUnfairLock(initialState: false)
+        a.hooks.on(.afterWrite) {
+            a.model.setNumbers(false)
+            try await runner.notice()
+        }
+        await cloud.during(send: { @MainActor in
+            guard calls.next() == 1 else { return }
+            for _ in 0..<200 where a.memory?.entries[id("cleanup.formatNumbers")] == nil { try await Task.sleep(for: .milliseconds(5)) }
+            let isThere = a.memory?.entries[id("cleanup.formatNumbers")] != nil
+            isSaved.withLock { $0 = isThere }
+        })
+        try await a.sync()
+        #expect(isSaved.withLock { $0 })
+    }
+
+    @Test func showingTheShelfFromAnotherMacMarksNothingSeen() async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.model.stats.achievements.setShelfHidden(true)
+        try await syncAll(a, b)
+        b.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
+        a.model.stats.achievements.setShelfHidden(false)
+        try await syncAll(a, b)
+        let store = AchievementStore(defaults: b.defaults)
+        #expect(!store.isShelfHidden && store.seen.isEmpty)
     }
 }

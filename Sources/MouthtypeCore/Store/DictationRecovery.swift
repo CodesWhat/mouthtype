@@ -110,6 +110,26 @@ public enum DictationRecovery {
         }
     }
 
+    /// Drops the text and audio of password takes a crash or quit left unfinished, however old. Launch runs it as History
+    /// opens, since it needs no speech model. There it ends no row, so what `scan` then offers is the same as if it hadn't
+    /// run. `scan` runs it again with `ending`, which ends each row as interrupted.
+    public static func scrubSecureTakes(
+        store: TranscriptStore, archive: AudioArchive, launchedAt: Date, ending: Bool = false
+    ) throws {
+        // The scrub runs before the row ends, so a crash in between leaves it unfinished and the next one scrubs it again.
+        // One row that can't be written doesn't keep the others, or ordinary takes, waiting. It stays unfinished for the
+        // next launch to scrub; its audio goes either way, since a secure take keeps none.
+        for row in try store.unfinished(from: .distantPast, before: launchedAt) where row.isSecure == true {
+            do {
+                try store.scrubSecureTake(row.id)
+                if ending { try store.finish(row.id, status: .failed, errorMessage: interruptedMessage) }
+            } catch {
+                log.error("could not scrub secure row \(row.id, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
+            archive.remove(id: row.id)
+        }
+    }
+
     /// Finds rows from the last `window` that began before `launchedAt` and never ended, and ends every one of them
     /// as failed ("interrupted") so no later launch offers it again. The audio stays on disk. A row's audio is its
     /// archived WAV, or failing that the in-progress copy a recording leaves. Newer ended activity suppresses the
@@ -118,19 +138,8 @@ public enum DictationRecovery {
         store: TranscriptStore, archive: AudioArchive, now: Date, launchedAt: Date, window: TimeInterval = window
     ) throws -> RecoveryScan {
         let latestTerminalStart = try store.latestTerminalStartedAt()
-        // A take that began in a secure field is never offered back: its text and audio go instead, however old the row is.
-        // The scrub runs before the row ends, so a crash in between leaves it unfinished and the next scan scrubs it again.
-        // One row that can't be written doesn't keep ordinary takes from being offered. It stays unfinished for the next
-        // launch to scrub; its audio goes either way, since a secure take keeps none.
-        for row in try store.unfinished(from: .distantPast, before: launchedAt) where row.isSecure == true {
-            do {
-                try store.scrubSecureTake(row.id)
-                try store.finish(row.id, status: .failed, errorMessage: interruptedMessage)
-            } catch {
-                log.error("could not scrub secure row \(row.id, privacy: .public): \(String(describing: error), privacy: .public)")
-            }
-            archive.remove(id: row.id)
-        }
+        // A take meant for a password field is never offered back: its text and audio go instead.
+        try scrubSecureTakes(store: store, archive: archive, launchedAt: launchedAt, ending: true)
         let rows = try store.unfinished(from: now.addingTimeInterval(-window), before: launchedAt)
         var recoverable: [RecoverableDictation] = []
         var lost = 0

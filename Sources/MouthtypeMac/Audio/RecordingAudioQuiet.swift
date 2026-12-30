@@ -290,7 +290,8 @@ enum QuietAudioPreference {
         return defaults.string(forKey: modeKey) == QuietAudioMode.lower.rawValue ? .lower : .mute
     }
     static func set(_ mode: QuietAudioMode, in defaults: UserDefaults = .standard) {
-        defaults.set(mode != .off, forKey: key)
+        // The mode first, so nothing reads the switch turned on with the old mode.
         if mode != .off { defaults.set(mode.rawValue, forKey: modeKey) }
+        defaults.set(mode != .off, forKey: key)
     }
 }

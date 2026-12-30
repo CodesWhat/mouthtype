@@ -274,6 +274,21 @@ import Testing
         for key in PortableSettings.excluded.keys { #expect(fixture.saved[key] == nil, "\(key) was written") }
     }
 
+    /// A build before release could save a second-key choice. A file or defaults still holding it change nothing.
+    @Test(arguments: [false, true])
+    func aFileNamingARemovedSettingIsIgnored(leftInDefaults: Bool) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        if leftInDefaults { fixture.defaults.set("f13", forKey: "triggerKey") }
+        fixture.preview(try Fixture.file(settings: ["input.triggerKey": "f13", "triggerKey": "f13", "app.easyReader": true]))
+        #expect(fixture.model.transfer.plan?.unknown == 2)
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.settings == 1)
+        #expect(fixture.model.easyReader)
+        #expect(fixture.saved["input.triggerKey"] == nil)
+        #expect(fixture.saved["triggerKey"] as? String == (leftInDefaults ? "f13" : nil))
+    }
+
     // MARK: Spellings and phrases
 
     @Test func spellingsAndPhrasesOnlyAddAndSavedOnesWin() throws {
@@ -1101,5 +1116,20 @@ import Testing
         fixture.changeEverything()
         let listed = Set(PortableSettings.all.flatMap(\.keys)).union(PortableSettings.excluded.keys)
         #expect(Set(fixture.saved.keys).subtracting(listed).isEmpty, "\(Set(fixture.saved.keys).subtracting(listed).sorted())")
+    }
+
+    /// Only the user looking at the shelf marks its trophies seen.
+    @Test func anImportThatShowsTheShelfMarksNothingSeen() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let store = AchievementStore(defaults: fixture.defaults)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
+        fixture.preview(try Fixture.file(settings: ["trophies.hideShelf": false]))
+        fixture.model.transfer.confirmImport()
+        #expect(!store.isShelfHidden && store.seen.isEmpty)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.model.stats.achievements.setShelfHidden(false)
+        #expect(store.seen == ["four_figures"])
     }
 }
