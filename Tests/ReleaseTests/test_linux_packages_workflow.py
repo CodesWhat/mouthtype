@@ -22,11 +22,15 @@ NAMES = [
 NEEDED = ['.github/workflows/linux-packages.yml',
           'packaging/debian/build-deb.sh', 'packaging/debian/test-install.sh',
           'packaging/rpm/build-rpm.sh', 'packaging/rpm/test-install.sh']
-# Stands in for gh: answers `api` from a release fixture through the real jq, and records uploads.
+# Stands in for gh: answers `api` from a release fixture through the real jq, serves asset downloads by
+# id and records uploads.
 FAKE_GH = '''#!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = api ] && [ "$3" = --jq ]; then
   exec jq -r "$4" "$FAKE_RELEASE"
+fi
+if [ "$1 $2 $3" = "api -H Accept: application/octet-stream" ]; then
+  exec cat "$FAKE_ASSETS/${4##*/}"
 fi
 if [ "$1 $2" = "release upload" ]; then
   printf '%s\\n' "$@" > "$FAKE_UPLOAD"
@@ -44,9 +48,9 @@ def job_block(text, job):
     return match.group(1)
 
 
-def run_script(job, step):
-    block = job_block(PACKAGES, job)
-    match = re.search(rf'^      - name: {re.escape(step)}\n.*?^        run: \|\n((?:(?:          .*)?\n)+)',
+def run_script(job, step, workflow=PACKAGES):
+    block = job_block(workflow, job)
+    match = re.search(rf'^      - name: {re.escape(step)}\n.*?^        run: \|\n((?:(?:          [^\n]*)?\n)+)',
                       block + '\n', re.S | re.M)
     if match is None:
         raise AssertionError(f'step {step} not found')
@@ -228,7 +232,235 @@ class PlanTests(FakeGitHub):
         self.assertEqual(self.plan('v1.2.3-rc.1')[1]['build'], 'false')
 
 
+# Stands in for cosign: a bundle records the digest it signed and who signed it, and every call is logged.
+FAKE_COSIGN = '''#!/usr/bin/env python3
+import hashlib, json, os, re, sys
+command, *arguments = sys.argv[1:]
+with open(os.environ['FAKE_COSIGN_LOG'], 'a') as log:
+    log.write(json.dumps(sys.argv[1:]) + '\\n')
+options = dict(zip(arguments, arguments[1:]))
+with open(arguments[-1], 'rb') as file:
+    signed = hashlib.sha256(file.read()).hexdigest()
+if command == 'sign-blob':
+    with open(options['--bundle'], 'w') as bundle:
+        json.dump({'sha256': signed, 'identity': os.environ['FAKE_IDENTITY'],
+                   'issuer': 'https://token.actions.githubusercontent.com'}, bundle)
+elif command == 'verify-blob':
+    with open(options['--bundle']) as file:
+        bundle = json.load(file)
+    valid = (bundle['sha256'] == signed and bundle['issuer'] == options['--certificate-oidc-issuer']
+             and re.search(options['--certificate-identity-regexp'], bundle['identity']))
+    sys.exit(0 if valid else 1)
+else:
+    sys.exit(9)
+'''
+IDENTITY = 'https://github.com/CodesWhat/mouthtype/.github/workflows/release-sign.yml@refs/tags/v1.2.3'
+ISSUER = 'https://token.actions.githubusercontent.com'
+
+
+class SignTests(FakeGitHub):
+    def setUp(self):
+        super().setUp()
+        cosign = self.directory / 'bin/cosign'
+        cosign.write_text(FAKE_COSIGN)
+        cosign.chmod(0o755)
+        self.served = self.directory / 'served'
+        self.served.mkdir()
+        self.runner = self.directory / 'runner'
+        self.log = self.directory / 'cosign.log'
+        self.assets = []
+        self.environment.update(FAKE_ASSETS=str(self.served), FAKE_COSIGN_LOG=str(self.log),
+                                FAKE_IDENTITY=IDENTITY, RUNNER_TEMP=str(self.runner), RELEASE_TAG='v1.2.3')
+
+    def add(self, name, data=None, state='uploaded'):
+        identifier = 100 + len(self.assets)
+        self.assets.append({'id': identifier, 'name': name, 'state': state})
+        # An unfinished asset has no bytes to serve, so downloading it fails.
+        if state == 'uploaded':
+            (self.served / str(identifier)).write_bytes(f'contents of {name}'.encode() if data is None else data)
+
+    def add_bundle(self, name, signed=None, identity=IDENTITY, issuer=ISSUER, state='uploaded'):
+        signed = f'contents of {name}'.encode() if signed is None else signed
+        bundle = {'sha256': hashlib.sha256(signed).hexdigest(), 'identity': identity, 'issuer': issuer}
+        self.add(name + '.sigstore.json', json.dumps(bundle).encode(), state)
+
+    def sign(self):
+        self.publish(self.assets)
+        output = ''
+        for step in ('Download release assets', 'Sign assets', 'Upload signature bundles'):
+            result = self.bash(run_script('sign', step, SIGN), self.directory)
+            output += result.stdout + result.stderr
+            if result.returncode != 0:
+                break
+        return result.returncode, output
+
+    def calls(self, command):
+        if not self.log.exists():
+            return []
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [call for call in calls if call[0] == command]
+
+    def signed(self):
+        return sorted(Path(call[-1]).name for call in self.calls('sign-blob'))
+
+    def uploaded_bundles(self):
+        if not self.uploaded.exists():
+            return []
+        arguments = self.uploaded.read_text().split('\n')[:-1]
+        self.assertEqual(arguments[:6], ['release', 'upload', 'v1.2.3', '--repo', 'CodesWhat/mouthtype', '--clobber'])
+        return sorted(Path(argument).name for argument in arguments[6:])
+
+    def test_an_unfinished_asset_is_skipped_with_a_warning_and_the_rest_are_signed(self):
+        self.add('Mouthtype.dmg')
+        self.add('half [1] *.deb', state='starter')
+        self.add('notes [1].txt')
+        code, output = self.sign()
+        self.assertEqual(code, 0, output)
+        self.assertIn('::warning::Skipping unfinished asset half [1] *.deb (state starter)', output)
+        self.assertEqual(self.signed(), ['Mouthtype.dmg', 'notes [1].txt'])
+        self.assertEqual(self.uploaded_bundles(), ['Mouthtype.dmg.sigstore.json', 'notes [1].txt.sigstore.json'])
+        self.assertEqual((self.runner / 'assets/notes [1].txt').read_bytes(), b'contents of notes [1].txt')
+
+    def test_bundles_that_verify_are_kept_and_nothing_is_uploaded(self):
+        for name in ('Mouthtype.dmg', 'Mouthtype.zip'):
+            self.add(name)
+            self.add_bundle(name)
+        code, output = self.sign()
+        self.assertEqual(code, 0, output)
+        self.assertIn('nothing is signed', output)
+        self.assertIn('No new signature bundles to upload', output)
+        self.assertEqual(self.signed(), [])
+        self.assertEqual(len(self.calls('verify-blob')), 2)
+        self.assertFalse(self.uploaded.exists())
+
+    def test_only_an_asset_without_a_good_bundle_is_signed_and_uploaded(self):
+        cases = {
+            'missing': None,
+            'other bytes': {'signed': b'an earlier build'},
+            'other workflow': {'identity': IDENTITY.replace('release-sign', 'other')},
+            'other repository': {'identity': IDENTITY.replace('CodesWhat', 'someone')},
+            'other issuer': {'issuer': 'https://oauth2.sigstore.dev/auth'},
+            'unfinished bundle': {'state': 'starter'},
+        }
+        for label, bundle in cases.items():
+            with self.subTest(label):
+                self.assets = []
+                shutil.rmtree(self.runner, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                self.uploaded.unlink(missing_ok=True)
+                self.add('good.dmg')
+                self.add_bundle('good.dmg')
+                self.add('bad.deb')
+                if bundle is not None:
+                    self.add_bundle('bad.deb', **bundle)
+                code, output = self.sign()
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.signed(), ['bad.deb'])
+                self.assertEqual(self.uploaded_bundles(), ['bad.deb.sigstore.json'])
+
+    def test_a_dispatched_signature_from_main_is_kept(self):
+        self.add('a.dmg')
+        self.add_bundle('a.dmg', identity=IDENTITY.replace('tags/v1.2.3', 'heads/main'))
+        code, output = self.sign()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.signed(), [])
+
+    def test_nothing_uploaded_to_sign_fails(self):
+        cases = {'no assets': [], 'only unfinished': [('a.dmg', 'starter')],
+                 'only a bundle': [('a.dmg.sigstore.json', 'uploaded')]}
+        for label, assets in cases.items():
+            with self.subTest(label):
+                self.assets = []
+                shutil.rmtree(self.runner, ignore_errors=True)
+                for name, state in assets:
+                    self.add(name, state=state)
+                code, output = self.sign()
+                self.assertEqual(code, 1, output)
+                self.assertIn('has no assets to sign', output)
+                self.assertEqual(self.signed(), [])
+                self.assertFalse(self.uploaded.exists())
+
+    def test_a_bundle_is_never_signed_or_attested(self):
+        self.add('a.dmg')
+        self.add_bundle('a.dmg', signed=b'stale')
+        self.add_bundle('removed.zip')
+        code, output = self.sign()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.signed(), ['a.dmg'])
+        self.assertEqual(sorted(path.name for path in (self.runner / 'assets').iterdir()), ['a.dmg'])
+        self.assertIn('subject-path: ${{ runner.temp }}/assets/*\n', job_block(SIGN, 'sign'))
+
+    def test_a_kept_bundle_is_checked_the_way_the_docs_say(self):
+        self.add('a.dmg')
+        self.add_bundle('a.dmg')
+        self.sign()
+        options = self.calls('verify-blob')[0]
+        identity = options[options.index('--certificate-identity-regexp') + 1]
+        issuer = options[options.index('--certificate-oidc-issuer') + 1]
+        for name in ('docs/SECURITY.md', 'docs/RELEASING.md'):
+            text = (ROOT / name).read_text()
+            self.assertIn(f"--certificate-identity-regexp '{identity}'", text)
+            self.assertIn(f'--certificate-oidc-issuer {issuer}', text)
+
+
+# Stands in for sha256sum -c: every named checksum file has to exist and match.
+FAKE_SHA256SUM = '''#!/usr/bin/env python3
+import hashlib, sys
+failed = False
+for name in sys.argv[2:]:
+    try:
+        with open(name) as file:
+            expected, target = file.read().split()
+        with open(target, 'rb') as file:
+            failed |= hashlib.sha256(file.read()).hexdigest() != expected
+    except OSError:
+        failed = True
+sys.exit(1 if failed else 0)
+'''
+
+
+class GuideInstallTests(FakeGitHub):
+    def setUp(self):
+        super().setUp()
+        for name, script in (('sha256sum', FAKE_SHA256SUM),
+                             ('sudo', '#!/usr/bin/env bash\necho "$*" >> "$FAKE_UPLOAD"\n'),
+                             ('mouthtype-linux-setup', '#!/usr/bin/env bash\n')):
+            path = self.directory / 'bin' / name
+            path.write_text(script)
+            path.chmod(0o755)
+
+    def test_nothing_is_installed_unless_every_package_has_a_good_checksum(self):
+        for guide in ('docs/guides/linux.md', 'docs/guides/linux-gnome-kde.md'):
+            blocks = [block for block in re.findall(r'^```bash\n(.*?)^```', (ROOT / guide).read_text(), re.S | re.M)
+                      if 'sha256sum' in block]
+            self.assertEqual(len(blocks), 3, guide)
+            for block in blocks:
+                self.assertTrue(block.endswith('\nmouthtype-linux-setup\n'), block)
+                install = next(line for line in block.splitlines() if 'sudo ' in line)
+                packages = [name for name in NAMES
+                            if any(Path(name).match(word[2:]) for word in install.split() if word.startswith('./'))]
+                self.assertEqual(len(packages), install.count('./'), install)
+                for missing in [None, *packages]:
+                    with self.subTest(guide=guide, install=install, missing=missing):
+                        directory = Path(tempfile.mkdtemp(dir=self.directory))
+                        for name in packages:
+                            data = name.encode()
+                            (directory / name).write_bytes(data)
+                            if name != missing:
+                                (directory / (name + '.sha256')).write_text(
+                                    f'{hashlib.sha256(data).hexdigest()}  {name}\n')
+                        self.uploaded.unlink(missing_ok=True)
+                        # Without -e, as when the lines are pasted into a terminal.
+                        subprocess.run(['bash', '--noprofile', '--norc', '-c', block], cwd=directory,
+                                       env=self.environment, capture_output=True, timeout=60)
+                        self.assertEqual(self.uploaded.exists(), missing is None)
+
+
 class WorkflowShapeTests(unittest.TestCase):
+    def test_the_rpm_build_host_is_fixed(self):
+        script = (ROOT / 'packaging/rpm/build-rpm.sh').read_text()
+        self.assertIn('--define "_buildhost mouthtype.invalid"', script)
+
     def test_a_linux_failure_cannot_stop_the_mac_files_being_signed(self):
         block = job_block(SIGN, 'sign')
         self.assertIn('    needs: linux-packages\n', block)

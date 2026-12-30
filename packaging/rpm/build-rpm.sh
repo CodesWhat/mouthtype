@@ -61,6 +61,7 @@ sed -e "s/@VERSION@/$rpm_version/g" -e "s/@RELEASE@/$rpm_release/g" \
 
 rpmbuild -bb --define "_topdir $top" --define "source_date_epoch_from_changelog 0" \
     --define "clamp_mtime_to_source_date_epoch 1" --define "use_source_date_epoch_as_buildtime 1" \
+    --define "_buildhost mouthtype.invalid" \
     "$top/SPECS/mouthtype-linux.spec" >&2
 find "$top/RPMS" -name '*.rpm' -exec cp {} "$output/" \;
 ls "$output"/*.rpm

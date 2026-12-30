@@ -58,14 +58,26 @@ jobs:
       - name: Download release assets
         run: |
           set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/assets"
-          gh release download "${RELEASE_TAG}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --dir "${RUNNER_TEMP}/assets"
-          # gh has no exclude flag. Drop existing bundles so re-runs and
-          # backfills don't sign the signatures themselves.
-          find "${RUNNER_TEMP}/assets" -maxdepth 1 -type f -name '*.sigstore.json' -delete
-          ls -l "${RUNNER_TEMP}/assets"
+          mkdir -p "${RUNNER_TEMP}/assets" "${RUNNER_TEMP}/published"
+          listing=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+            --jq '.assets[] | [.id, .state, .name] | @tsv')
+          # Downloaded one at a time by id: a failed upload leaves an unfinished asset that can't be
+          # downloaded, and gh release download takes glob patterns rather than exact names.
+          while IFS=$'\t' read -r id state name; do
+            [ -n "${id}" ] || continue
+            if [ "${state}" != uploaded ]; then
+              echo "::warning::Skipping unfinished asset ${name} (state ${state})"
+              continue
+            fi
+            # Published bundles are kept apart so they're never signed or attested themselves.
+            directory=assets
+            if [[ "${name}" == *.sigstore.json ]]; then
+              directory=published
+            fi
+            gh api -H 'Accept: application/octet-stream' \
+              "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" > "${RUNNER_TEMP}/${directory}/${name}"
+          done <<< "${listing}"
+          ls -l "${RUNNER_TEMP}/assets" "${RUNNER_TEMP}/published"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
@@ -80,10 +92,29 @@ jobs:
             echo "::error::Release ${RELEASE_TAG} has no assets to sign"
             exit 1
           fi
+          # The same check docs/SECURITY.md gives users. A published bundle that passes it is kept,
+          # because replacing it deletes it before the new one is uploaded.
+          identity="^https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@refs/(heads/main|tags/v.+)$"
+          signed=0
           for f in "${files[@]}"; do
+            name=$(basename "${f}")
+            published="${RUNNER_TEMP}/published/${name}.sigstore.json"
+            if [ -f "${published}" ]; then
+              if cosign verify-blob --bundle "${published}" \
+                  --certificate-identity-regexp "${identity}" \
+                  --certificate-oidc-issuer https://token.actions.githubusercontent.com "${f}"; then
+                echo "Keeping the published bundle for ${name}"
+                continue
+              fi
+              echo "::warning::The published bundle for ${name} does not verify, so it is replaced"
+            fi
             cosign sign-blob --yes \
-              --bundle "${RUNNER_TEMP}/bundles/$(basename "${f}").sigstore.json" "${f}"
+              --bundle "${RUNNER_TEMP}/bundles/${name}.sigstore.json" "${f}"
+            signed=$((signed + 1))
           done
+          if [ "${signed}" -eq 0 ]; then
+            echo "::notice::Every asset already has a bundle that verifies, so nothing is signed"
+          fi
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
@@ -93,7 +124,13 @@ jobs:
       - name: Upload signature bundles
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          bundles=("${RUNNER_TEMP}"/bundles/*.sigstore.json)
+          if [ "${#bundles[@]}" -eq 0 ]; then
+            echo "No new signature bundles to upload"
+            exit 0
+          fi
           gh release upload "${RELEASE_TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --clobber \
-            "${RUNNER_TEMP}"/bundles/*.sigstore.json
+            "${bundles[@]}"
