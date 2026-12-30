@@ -267,17 +267,38 @@ struct AchievementShelfCard: View {
     let today: String
     /// With no takes yet: the first three tiles and a line, instead of every group.
     var isEmptyState = false
+    /// The expanded shelf has been on screen since its NEW tags were last cleared.
+    @State private var wasSeen = false
+
+    /// How much of the shelf has to be in the window. Small, as the whole shelf is often taller than it.
+    private static let seenFraction = 0.1
 
     var body: some View {
         // Hidden, the shelf is gone from the page with history; the recent column says so there.
         if model.isEnabled, !model.entries.isEmpty, isEmptyState || !model.isShelfHidden {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                if !model.isShelfHidden { shelf }
+                if !model.isShelfHidden {
+                    // Stats builds the whole page at once, so appearing doesn't mean it can be seen.
+                    VStack(alignment: .leading, spacing: 0) { shelf }
+                        .onScrollVisibilityChange(threshold: Self.seenFraction) { isVisible in
+                            if isVisible {
+                                wasSeen = true
+                                model.shelfShown()
+                            } else {
+                                leave()
+                            }
+                        }
+                        .onDisappear(perform: leave)
+                }
             }
-            .onAppear { model.shelfShown() }
-            .onDisappear { model.shelfSeen() }
         }
+    }
+
+    private func leave() {
+        guard wasSeen else { return }
+        wasSeen = false
+        model.shelfSeen()
     }
 
     private var header: some View {
@@ -286,7 +307,10 @@ struct AchievementShelfCard: View {
                 Text("Trophies hidden.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
                 if model.hasNew { NewTag() }
                 Spacer(minLength: 8)
-                Button("Show") { model.setShelfHidden(false) }.buttonStyle(.designSecondary).fixedSize()
+                Button("Show") {
+                    model.setShelfHidden(false)
+                    model.shelfShown()
+                }.buttonStyle(.designSecondary).fixedSize()
                     .accessibilityLabel("Show trophies").accessibilityIdentifier("stats-show-trophies")
             } else {
                 StatsHeading("All trophies", size: 16)

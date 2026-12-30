@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Make notes on the transcript writes a summary and action items with the Thorough model, on your Mac. The transcript and notes are saved, and the Meetings menu opens earlier ones. Delete meeting removes one, and Clear history removes them all.
+- Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript. Names given to a meeting's speakers are saved with the meeting.
+
 ### Changed
 
 - On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.
@@ -26,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On Mac, a knock or other short loud sound no longer makes Mouthtype drop the quiet words around it.
+- On Mac, a damaged vocabulary file in the Parakeet speech model could stop dictation until you deleted the model. Mouthtype now downloads that file again by itself.
+- On Mac, new trophies keep their New tag until you scroll to them in Stats.
 - On Mac, a take Mouthtype ties to a password field no longer has its audio or words written to disk while it's being processed. One that still goes into a field keeps its text in History, now with no recording to play or transcribe again. If the field is only spotted when you let go, the recording's in-progress copy is on disk until then. What a crash leaves of any password take is now cleared as soon as History opens, even if the speech model won't load.
 - On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
 - On Mac, a mouse button press now stops a hands-free take while you're still holding Fn or your shortcut.
@@ -38,7 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Mac, an app that comes under two IDs, such as Microsoft Teams, can't end up in two Style contexts when you add it to one.
 - On Mac, Style instructions you're still typing stay when the saved ones change somewhere else.
 - On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
-- On Mac, a damaged vocabulary file in the Parakeet speech model could stop dictation until you deleted the model. Mouthtype now downloads that file again by itself.
 - On Mac, the recording clock no longer crowds the buttons or the level meter at ten minutes, and the Hi-Fi padlock stays up while a locked take keeps recording.
 - On Mac, long messages on the recording bar stay readable to the end with Reduce Motion on, and a long error no longer bends the light Matrix screen.
 - The website's speed test no longer runs your typed words off the card, and an old error clears when you start again.

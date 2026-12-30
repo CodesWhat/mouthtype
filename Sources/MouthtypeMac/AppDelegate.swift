@@ -78,7 +78,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
     }
     var updateInstallHold: UpdateInstallHold {
-        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+        UpdateInstallHold(
+            waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0,
+            meeting: meeting.map { $0.phase != .idle } == true,
+            unsavedNames: fileTranscriptionQueue.hasUnsavedNames)
     }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
@@ -163,10 +166,62 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.builtSettingsWindow?.model.home.refreshRecoverability()
         },
         makeSpeakerDiarizer: { [weak self] in self?.speakerDiarizer },
+        notesModel: cleanerHost,
+        meetingStore: { [weak self] in self?.meeting?.textStore },
         copy: { SystemClipboard().write($0) })
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(queue: fileTranscriptionQueue)
+    /// Set at launch. Tests attach their own.
+    private(set) var meeting: MeetingController?
+    private var meetingSection: MeetingMenuSection?
+
+    /// Wires a meeting to the app. Tests replace what would ask, or put something on screen, after this.
+    func attach(_ meeting: MeetingController) {
+        meeting.mayStart = { [weak self] in
+            guard let self else { return false }
+            return !self.isTerminating && !self.historyClearing && !self.appUpdater.blocksNewWork
+        }
+        meeting.confirm = { MeetingConsent.ask(historyPaused: $0) }
+        meeting.historyPaused = { HistoryPauseSetting.isPaused() }
+        meeting.requestMicrophone = { await MicrophoneAccess.requestIfUndetermined() }
+        meeting.startFailed = { detail in
+            // Its own run-loop turn, so the alert doesn't hold up the main queue from inside a task.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn\u{2019}t start recording"
+                    alert.informativeText = detail
+                    alert.addButton(withTitle: "OK")
+                    NSApp.activate()
+                    alert.runModal()
+                }
+            }
+        }
+        meeting.list = { [weak self] url, note, historyPaused in
+            self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note, historyPaused: historyPaused)
+            self?.fileTranscriptionQueue.select(url)
+        }
+        meeting.note = { [weak self] note in self?.fileTranscriptionQueue.report(note) }
+        meeting.showTranscripts = { [weak self] in self?.fileTranscriptionWindow.present() }
+        meeting.openFolder = { NSWorkspace.shared.open($0) }
+        meeting.openRecording = { [weak self] url in
+            Task { [weak self] in
+                // Closed while the meeting was being read, the window stays closed.
+                guard await self?.fileTranscriptionQueue.openMeeting(url) == true else { return }
+                self?.showOpenedMeeting()
+            }
+        }
+        meeting.changed = { [weak self] in
+            guard let self else { return }
+            self.meetingSection?.refresh()
+            self.menuBar?.relayout()
+            self.refreshStatusIcon()
+            self.appUpdater.refreshActivity()
+        }
+        self.meeting = meeting
+    }
+
     /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
     private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
@@ -291,6 +346,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
                 && !self.isTerminating && !self.historyImporting
         }
+        model.home.meetingStore = meeting?.textStore
+        model.home.meetingRecovery = { [weak self] in await self?.meeting?.leftovers?.value }
+        model.home.meetingInProgress = { [weak self] in self?.meeting.map { $0.phase != .idle } == true }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
         model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }
         model.historyImport.blocker = { [weak self] in
@@ -301,6 +359,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 terminating: self.isTerminating)
         }
         model.home.afterClear = { [weak self] in
+            self?.fileTranscriptionQueue.clearMeetings()
             self?.recovery?.forgetOffer()
             // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
             self?.dictation?.discardHistoryState()
@@ -433,6 +492,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
+    /// Brings up the window on a meeting picked from the menu. Tests replace it.
+    lazy var showOpenedMeeting: @MainActor () -> Void = { [weak self] in self?.fileTranscriptionWindow.present() }
     /// Asks about the unsaved transcripts and unfinished files a quit would lose. Shows the list first, as the draft question
     /// shows its page. Tests replace it.
     lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in
@@ -672,6 +733,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         purgeAudio(archive: archive, store: store)
         scheduleSearchIndexCheck(store: store)
 
+        // Its own observer, as the recorder takes over the one handler.
+        let meetingScreen = ScreenInterruptionObserver()
+        let meetingArchive = MeetingRecorder.archive(supportDirectory: TranscriptStore.defaultURL().deletingLastPathComponent())
+        let meetingRecorder = MeetingRecorder(source: CoreAudioTapSource(), screen: meetingScreen, archive: meetingArchive)
+        let meeting = MeetingController(recorder: meetingRecorder, screen: meetingScreen, archive: meetingArchive)
+        attach(meeting)
+        meeting.finishLeftovers()
+
         let level = micCapture.capture
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(
@@ -801,6 +870,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(
             section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
+        let meetingSection = MeetingMenuSection(meeting: meeting)
+        self.meetingSection = meetingSection
+        menuBar.add(section: meetingSection, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
@@ -1069,9 +1141,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let named = fileTranscriptionQueue.quitLosses
         guard named != FileTranscriptionQueue.QuitLosses() else { return true }
         guard confirmQuitWithFiles(named) else { return false }
-        // Files keep finishing under the question. A transcript it didn't count is asked about, once.
+        // Files keep finishing under the question. A transcript or typed names it didn't count are asked about, once.
         let now = fileTranscriptionQueue.quitLosses
-        return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
+        return now.unsaved <= named.unsaved && (named.unsavedNames || !now.unsavedNames) || confirmQuitWithFiles(now)
     }
 
     static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
@@ -1081,6 +1153,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        // First, so the meeting is on disk before anything else is torn down.
+        meeting?.stopForQuit()
+        // A meeting's text still on its way to disk, after a signal or Quit over the warning.
+        meeting?.textStore.flush()
         builtSyncOwner?.quit()
         dictationHook.quit()
         // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
@@ -1300,7 +1376,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             StatusIcon.resolve(
                 phase: dictation.phase, engineFailed: engineFailed,
                 microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted,
-                inputListening: diagnostics.hotkeyHealth == .listening
+                inputListening: diagnostics.hotkeyHealth == .listening, meetingRecording: meeting?.phase == .recording
             ))
     }
 

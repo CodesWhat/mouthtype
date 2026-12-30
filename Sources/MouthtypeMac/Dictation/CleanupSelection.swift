@@ -7,6 +7,8 @@ import Observation
 private final class CleanupDemand {
     var fastRequests = 0
     var thoroughRequests = 0
+    /// Meetings having notes made. They keep Thorough once it is loaded but don't load it: the notes do that when their turn comes.
+    var noteRequests = 0
     let level: @MainActor () -> CleanupLevel
 
     init(level: @escaping @MainActor () -> CleanupLevel) { self.level = level }
@@ -35,6 +37,9 @@ final class CleanupSelection: CleanupModelManaging, CleanupModelListing {
         self.demand = demand
         self.fast = CleanerHost(model: fast, level: { demand.wanted(.light) }, budget: budget, idleUnloadDelay: idleUnloadDelay)
         self.thorough = CleanerHost(model: thorough, level: { demand.wanted(.medium) }, budget: budget, idleUnloadDelay: idleUnloadDelay)
+        // A take on either model shares the GPU with Thorough, so meeting notes wait until no take holds one.
+        self.thorough.notesMustWait = { [weak self] in self?.holds.isEmpty == false }
+        self.thorough.keepsModel = { demand.noteRequests > 0 }
     }
 
     private func host(for level: CleanupLevel) -> CleanerHost { level == .medium ? thorough : fast }
@@ -83,6 +88,7 @@ final class CleanupSelection: CleanupModelManaging, CleanupModelListing {
                 return
             }
             self.holds[take] = level
+            self.thorough.giveWay()
             self.adjust(level, by: 1)
             self.host(for: level).beginRecordingHold()
             self.host(for: level).levelChanged()
@@ -184,4 +190,30 @@ extension CleanupSelection: VoiceEditing {
         thorough.levelChanged()
         return await VoiceEditEngine(model: thorough).run(request)
     }
+}
+
+/// A meeting's notes are made on the Thorough model too, and give way to everything else it does.
+extension CleanupSelection: MeetingNotesModel {
+    var notesModelName: String { thorough.modelName }
+    var notesModelSizeMB: Int { thorough.downloadSizeMB }
+
+    var notesModelStatus: NotesModelStatus {
+        let state = thorough.state
+        if case let .downloading(fraction) = state { return .downloading(fraction: fraction) }
+        if thorough.isModelDownloaded { return .downloaded }
+        if case let .failed(message) = state { return .missing(failure: message) }
+        return .missing(failure: nil)
+    }
+
+    func downloadNotesModel() { thorough.startDownload() }
+    func cancelNotesModelDownload() { thorough.cancelDownload() }
+
+    func holdNotesModel() { demand.noteRequests += 1 }
+
+    func releaseNotesModel() {
+        demand.noteRequests -= 1
+        levelChanged()
+    }
+
+    func generate(_ prompt: MeetingNotesPrompt) async throws -> String { try await thorough.generate(prompt) }
 }
