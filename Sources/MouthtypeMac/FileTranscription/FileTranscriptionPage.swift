@@ -86,7 +86,7 @@ import UniformTypeIdentifiers
 
     /// AppKit gives a button titled Cancel the Escape key and leaves the alert with no default. This makes it the default
     /// and keeps Escape, through a button that is never drawn.
-    static func makeCancelDefault(_ alert: NSAlert) {
+    private static func makeCancelDefault(_ alert: NSAlert) {
         let cancel = alert.buttons[0]
         cancel.keyEquivalent = "\r"
         alert.layout()

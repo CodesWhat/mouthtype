@@ -32,13 +32,13 @@ The bundled app also has isolated paste and recovery self-tests, which take desk
 
 The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Microphone, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
 
-Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for queued files, unsaved file transcripts and anything in the Scratchpad, while the app stays open. If you confirm quitting, the queue, unsaved transcripts and Scratchpad text are lost and a pending update can install as Mouthtype closes.
+Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for queued files and unsaved file transcripts, while the app stays open. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.
 
 ## Recording and shortcuts
 
 **Settings → General → Recording behavior** offers **Hold to talk** (the default) or **Press to toggle**. Toggle starts recording with one press and stops with the next; releasing the shortcut keeps recording. This preserves your chosen key or combination.
 
-<kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, Esc or a click on the pill cancels a take that's still processing, and nothing is pasted.
+<kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, a click on the pill cancels a take that's still processing, and nothing is pasted. With Accessibility access, Esc does too.
 
 If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed, and saved to History unless History is paused, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending automatic send is cancelled. While it records, Mouthtype keeps the display from idle sleep, so a long hands-free take isn't ended by the display's timer; pausing lets it sleep again, and locking or sleeping the Mac yourself still ends the take. When the length limit stops a take, the display is kept awake until its text is ready. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take sends nothing. It keeps a send phrase in its text, History entry and Copy card, even when the screen went away after transcription had started. A take Mouthtype knows was meant for a password field is not kept at all, held or not. If you moved to a password field just before the lock, Mouthtype may not have seen it, and keeps the take like any other.
 
@@ -183,14 +183,6 @@ To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual 
 **Live words** is optional and off by default. It shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
 Choose **Transcribe File…** from the menu, which opens the **Transcribe File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save all (Text, SRT or WebVTT). Save all skips transcripts with no word timings when saving SRT or WebVTT. It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
-
-## Scratchpad
-
-Choose **Scratchpad** from the menu to dictate or type into a window of Mouthtype's own. This text isn't saved. Dictated takes go to History, and to your script if you've set one.
-
-A take goes into the Scratchpad only when its editor has focus both when you press the key and when you release it. It is added at the end, whatever is selected. If you press in the Scratchpad and release somewhere else, or clear or close it while a take is still processing, the text waits on a card with a Copy button and isn't pasted anywhere. If you press somewhere else and release in the Scratchpad, the take is delivered as usual, but it is never pasted or typed into Mouthtype: it waits on the card instead. A take for a password field keeps nothing, here as anywhere. A spoken send phrase said into the Scratchpad stays in the text and sends nothing.
-
-**Copy all** copies the whole text. **Clear** empties it without asking, and <kbd>Command</kbd>+<kbd>Z</kbd> brings it back. Closing the window keeps the text until Mouthtype quits. Quitting asks first while there's text in it or a take on its way, and an update waits for both.
 
 ## Experimental Linux source
 
