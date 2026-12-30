@@ -61,6 +61,8 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
     var cleanGate: DownloadGate?
     /// What a voice edit's generation returns; set it to stand in for the model's edited text.
     var voiceEditOutput: String?
+    /// Stands in for the model on a call for meeting notes.
+    var notesReply: (@Sendable (MeetingNotesPrompt) async throws -> String)?
     var unloadGate: DownloadGate?
     var loadGate: DownloadGate?
     private(set) var loadsStarted = 0
@@ -77,6 +79,7 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         lock.withLock { cleanCalls += 1 }
         await cleanGate?.wait()
         if context.voiceEdit != nil, let output = lock.withLock({ voiceEditOutput }) { return output }
+        if let prompt = context.meetingNotes, let reply = lock.withLock({ notesReply }) { return try await reply(prompt) }
         return transcript
     }
 
@@ -453,6 +456,21 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         // The delay is not over since the first use, but the last use was moments ago.
         if case .ready = host.state {} else { Issue.record("unloaded despite use: \(host.state)") }
         #expect(model.unloads == 0)
+        await settle(host) { $0 == .unloaded }
+        #expect(host.state == .unloaded)
+    }
+
+    @Test func aModelSomethingKeepsStaysPastTheIdleDelayAndLeavesOnceItDoesnt() async {
+        let (host, model) = idleHost(.milliseconds(100))
+        let notes = Level()
+        host.keepsModel = { notes.value == .light }
+        host.start()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        try? await Task.sleep(for: .milliseconds(500))
+        if case .ready = host.state {} else { Issue.record("unloaded while kept: \(host.state)") }
+        #expect(model.unloads == 0)
+        // Nothing is used in between: the countdown is still running on its own.
+        notes.value = .off
         await settle(host) { $0 == .unloaded }
         #expect(host.state == .unloaded)
     }

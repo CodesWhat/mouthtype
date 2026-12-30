@@ -121,8 +121,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
     @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
-    /// Where meeting recordings are, which Clear History removes too.
-    @ObservationIgnored var meetingArchive: AudioArchive?
+    /// Meeting recordings and their saved text, which Clear History removes too.
+    @ObservationIgnored var meetingStore: MeetingTextStore?
     /// Returns once the meetings left over at launch are finished, so none is renamed into place after a clear.
     @ObservationIgnored var meetingRecovery: @MainActor () async -> Void = {}
     /// Clear History is refused while this is true.
@@ -730,7 +730,7 @@ struct HomeTake: Identifiable, Equatable {
         stopPlayback()
         cancelConfirm()
         let archive = archive
-        let meetings = meetingArchive
+        let meetings = meetingStore
         await meetingRecovery()
         do {
             // Meetings first, so one that can't be removed leaves the history for a retry.

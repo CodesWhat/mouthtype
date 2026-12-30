@@ -150,10 +150,10 @@ public actor MLXCleaner: MeasuredCleaner {
         let start = clock.now
         try Task.checkCancellation()
         let input = try await container.prepare(input: promptInput(transcript, context: context))
-        // A voice edit's prompt carries a per-run nonce and ignores the transcript, so no part of it is shared with a later
-        // take. An empty stable prefix keeps it from building a cache that would only push out a dictation one.
+        // A voice edit's or a meeting's prompt carries a per-run nonce and ignores the transcript, so no part of it is shared with
+        // a later take. An empty stable prefix keeps it from building a cache that would only push out a dictation one.
         let stableTokens =
-            context.voiceEdit != nil ? [] : try await sharedTokens(for: stableContext, container: container)
+            context.voiceEdit != nil || context.meetingNotes != nil ? [] : try await sharedTokens(for: stableContext, container: container)
         // The prompt up to the end of the vocabulary, before the app, tone and instruction lines. Another app, tone or
         // instruction set shares this much with it, so its KV state is kept as a checkpoint of its own.
         let vocabularyTokens: [Int]
@@ -167,7 +167,8 @@ public actor MLXCleaner: MeasuredCleaner {
             try Task.checkCancellation()
             let inputTokens = model.tokenizer.encode(text: transcript, addSpecialTokens: false).count
             let parameters = GenerateParameters(
-                maxTokens: CleanupLimits.maxOutputTokens(for: transcript, inputTokens: inputTokens), temperature: 0)
+                maxTokens: context.meetingNotes?.maxOutputTokens
+                    ?? CleanupLimits.maxOutputTokens(for: transcript, inputTokens: inputTokens), temperature: 0)
             let iterator = try Self.makeIterator(
                 prepared: prepared, stableTokens: stableTokens, vocabularyTokens: vocabularyTokens, model: model.model, parameters: parameters,
                 caches: prefixCaches)
@@ -205,7 +206,7 @@ public actor MLXCleaner: MeasuredCleaner {
         let total = (clock.now - start).seconds
         let cleaned = try Self.finalize(
             text, input: transcript, transform: context.transform, truncated: truncated,
-            voiceEdit: context.voiceEdit != nil)
+            voiceEdit: context.voiceEdit != nil || context.meetingNotes != nil)
         return CleanupResult(
             text: cleaned,
             firstOutputSeconds: firstOutput ?? total,
@@ -227,7 +228,9 @@ public actor MLXCleaner: MeasuredCleaner {
     /// The context whose prompt ends where the vocabulary does: no app, tone or instruction lines. Nil when the prompt
     /// has no such boundary of its own (S1-mini, transforms, corrections-only) or it would equal `stable`.
     nonisolated static func vocabularyContext(_ stable: CleanupContext, format: PromptFormat) -> CleanupContext? {
-        guard format == .shared, stable.transform == nil, stable.voiceEdit == nil, !stable.correctionsOnly else { return nil }
+        guard format == .shared, stable.transform == nil, stable.voiceEdit == nil, stable.meetingNotes == nil, !stable.correctionsOnly else {
+            return nil
+        }
         var context = stable
         context.appName = nil
         context.omitProfanity = false
@@ -244,6 +247,11 @@ public actor MLXCleaner: MeasuredCleaner {
                 chat: [.system(context.voiceEdit!.system), .user(context.voiceEdit!.user)], additionalContext: sharedContext)
         case .s1Mini where context.voiceEdit != nil:
             throw CleanerError.unavailable(reason: "\(displayName) can't run voice edits.")
+        case .shared where context.meetingNotes != nil:
+            return UserInput(
+                chat: [.system(context.meetingNotes!.system), .user(context.meetingNotes!.user)], additionalContext: sharedContext)
+        case .s1Mini where context.meetingNotes != nil:
+            throw CleanerError.unavailable(reason: "\(displayName) can't make meeting notes.")
         case .shared where context.transform != nil:
             return UserInput(
                 chat: [.system(context.transform!.systemPrompt()), .user(TextTransform.userMessage(transcript))],
@@ -335,7 +343,8 @@ public actor MLXCleaner: MeasuredCleaner {
     /// transforms (which keep Accept disabled) both refuse it.
     static func finalize(_ text: String, input: String, transform: TextTransform?, truncated: Bool, voiceEdit: Bool = false) throws -> String {
         if truncated { throw CleanerError.outputTruncated }
-        // A voice edit's output is judged raw by VoiceEditGuard, which refuses chatter instead of peeling it.
+        // A voice edit's output is judged raw by VoiceEditGuard, which refuses chatter instead of peeling it. So are a
+        // meeting's notes, by `MeetingNotesPrompt.parse`.
         if voiceEdit { return text }
         guard transform != nil else { return CleanupPrompt.sanitize(text) }
         let cleaned = TextTransform.sanitize(text, input: input)

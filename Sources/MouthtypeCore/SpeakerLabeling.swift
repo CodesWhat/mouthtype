@@ -14,7 +14,7 @@ public struct SpeakerSpan: Sendable, Equatable {
 }
 
 /// Consecutive words from one speaker. `speaker` counts from 1 in the order people first speak in the transcript.
-public struct SpeakerTurn: Sendable, Equatable {
+public struct SpeakerTurn: Sendable, Codable, Equatable {
     public var speaker: Int
     public var words: [WordTiming]
 
@@ -23,8 +23,88 @@ public struct SpeakerTurn: Sendable, Equatable {
         self.words = words
     }
 
-    public var label: String { "Speaker \(speaker)" }
+    /// What this person was called after the run. It is only ever set through `rename`, so it is always clean.
+    public private(set) var name: String?
+    public var label: String { name ?? "Speaker \(speaker)" }
     public var text: String { SubtitleFormatter.joined(words) }
+
+    /// Calls the speaker `raw`, cleaned by `SpeakerName`. A name with nothing left goes back to the number.
+    public mutating func rename(_ raw: String) { name = SpeakerName.clean(raw) }
+}
+
+/// What a typed speaker name may hold before it goes into a transcript or a subtitle file.
+public enum SpeakerName {
+    public static let maximumCharacters = 60
+    /// Subtitle markup: tags and the arrow of a time line, and the override codes and `\N` breaks some players read in SRT.
+    private static let markup: Set<Unicode.Scalar> = ["<", ">", "{", "}", "\\"]
+    /// The zero width non-joiner and joiner, which Persian and Indic names and joined emoji are spelled with.
+    private static let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
+    /// Na, nna, ra, la, lla and ka. With a virama and a joiner each spells a Malayalam chillu the older way, which can end a
+    /// word.
+    private static let chilluConsonants: Set<Unicode.Scalar> = ["\u{0D28}", "\u{0D23}", "\u{0D30}", "\u{0D32}", "\u{0D33}", "\u{0D15}"]
+
+    /// `raw` as one trimmed line of at most 60 characters with nothing invisible in it, or nil when nothing is left. A joiner
+    /// stays between two letters or emoji or at the end of a Malayalam chillu, and the selector that draws an emoji as one
+    /// stays too.
+    public static func clean(_ raw: String) -> String? {
+        var kept: [Unicode.Scalar] = []
+        for scalar in raw.unicodeScalars {
+            // Line breaks, tabs and the line and paragraph separators all count as whitespace.
+            if scalar.properties.isWhitespace {
+                kept.append(" ")
+            } else if joiners.contains(scalar) || (scalar == "\u{FE0F}" && kept.last.map(isEmoji) == true) {
+                kept.append(scalar)
+            } else if isVisible(scalar), !markup.contains(scalar) {
+                kept.append(scalar)
+            }
+        }
+        let line = withoutStrayJoiners(kept).split(separator: " ").joined(separator: " ")
+        // Again, as the cut can leave one at the end.
+        let cut = withoutStrayJoiners(line.prefix(maximumCharacters).unicodeScalars).trimmingCharacters(in: .whitespaces)
+        return cut.isEmpty ? nil : cut
+    }
+
+    private static func withoutStrayJoiners(_ scalars: some Sequence<Unicode.Scalar>) -> String {
+        let scalars = Array(scalars)
+        var result = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            if joiners.contains(scalar), !(scalar == "\u{200D}" && endsInChilluConsonant(result)) {
+                guard let before = result.last, isJoinable(before),
+                    let after = scalars[(index + 1)...].first(where: { !joiners.contains($0) }), isJoinable(after)
+                else { continue }
+            }
+            result.append(scalar)
+        }
+        return String(result)
+    }
+
+    /// True when `text` ends in one of the chillu consonants and a virama.
+    private static func endsInChilluConsonant(_ text: String.UnicodeScalarView) -> Bool {
+        let last = text.suffix(2)
+        return last.last == "\u{0D4D}" && last.first.map(chilluConsonants.contains) == true
+    }
+
+    /// A letter, a mark such as a virama, or an emoji.
+    private static func isJoinable(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .nonspacingMark, .spacingMark,
+            .enclosingMark:
+            true
+        default: isEmoji(scalar)
+        }
+    }
+
+    /// Digits, `#` and `*` carry the emoji property too, and are not what is meant here.
+    private static func isEmoji(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isEmoji && scalar.value >= 0x2000 }
+
+    private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
+        // The blank Braille cell is a symbol that draws nothing.
+        if scalar.properties.isDefaultIgnorableCodePoint || scalar == "\u{2800}" { return false }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .surrogate, .privateUse, .unassigned: return false
+        default: return true
+        }
+    }
 }
 
 /// Matches transcript words to the speaker spans a diarizer found, and turns the result into labeled text.
