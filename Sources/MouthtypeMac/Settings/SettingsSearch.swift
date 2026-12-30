@@ -5,7 +5,7 @@ import SwiftUI
 enum SettingID: Hashable {
     case shortcut, recordingBehavior, language, autoDetect, matchKeyboard, mouseButton, sounds, liveWords, quietAudio
     case microphone, inputs, bluetoothReady, microphoneTest, microphonePriority, priorityFallback
-    case launchAtLogin, showInDock, autoUpdates, updates, achievements
+    case launchAtLogin, showInDock, iCloudSync, syncStatus, deleteFromCloud, autoUpdates, updates, achievements
     case microphonePermission, accessibilityPermission, speechModel, cleanupModel, shortcutListener, howDictationWorks, globeKey
     case savedSpellings, phraseReplacements, speed, setup, status
     case pauseHistory, keepText, keepAudio, audioSize, importHistory, importedHistory, clearHistory
@@ -22,7 +22,7 @@ enum SettingID: Hashable {
         let head: [SettingID] = [
             .shortcut, .recordingBehavior, .language, .autoDetect, .matchKeyboard, .mouseButton, .sounds, .liveWords, .quietAudio,
             .microphone, .inputs, .bluetoothReady, .microphoneTest, .microphonePriority, .priorityFallback,
-            .launchAtLogin, .showInDock, .autoUpdates, .updates, .achievements,
+            .launchAtLogin, .showInDock, .iCloudSync, .syncStatus, .deleteFromCloud, .autoUpdates, .updates, .achievements,
             .microphonePermission, .accessibilityPermission, .speechModel, .cleanupModel, .shortcutListener, .howDictationWorks,
             .globeKey, .savedSpellings, .phraseReplacements, .speed, .setup, .status,
             .pauseHistory, .keepText, .keepAudio, .audioSize, .importHistory, .importedHistory, .clearHistory,
@@ -180,6 +180,20 @@ struct SettingsCatalog {
                 model.loginState == .mixed ? "Waiting for approval in System Settings." : "Keep Mouthtype ready in your menu bar.")
         case .showInDock:
             return make(.mac, "Startup", "Show in Dock", "The menu bar icon stays in every mode.", keywords: "Dock icon")
+        case .iCloudSync:
+            guard actions.sync != nil else { return nil }
+            return make(.mac, "iCloud sync", "Sync with iCloud", SyncSettings.detail)
+        case .syncStatus:
+            guard let sync = actions.sync else { return nil }
+            return make(
+                .mac, "iCloud sync", "Sync status", sync.statusText(at: Date()), keywords: "Sync now last synced",
+                anchor: sync.owner.isOn ? nil : .iCloudSync, failed: sync.isFailing)
+        case .deleteFromCloud:
+            guard let sync = actions.sync else { return nil }
+            return make(
+                .mac, "iCloud sync", "Delete from iCloud",
+                "Removes Mouthtype\u{2019}s data from iCloud and turns sync off on all your Macs.",
+                anchor: sync.showsDelete ? nil : .iCloudSync)
         case .autoUpdates:
             guard actions.updater != nil else { return nil }
             return make(.mac, "Updates", "Check for updates automatically", "Tells you when one is ready.", keywords: "background")
