@@ -24,6 +24,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Live words | Off | Settings > General |
 | Quiet other audio | Mute (on from 0.4.0; stays Off if you turned it off before) | Settings > General |
 | Show in Dock | While a window is open | Settings > Mac |
+| Sync with iCloud | Off | Settings > Mac |
 | Automatic update checks | On, with no prompt | Settings > Mac |
 | Show trophies | On | Settings > Mac |
 | Boost saved words | Off | Settings > Advanced |
@@ -219,6 +220,62 @@ A device that was already muted is left alone. If you or something else changes 
 | Always | `always` | Keeps the icon in the Dock from launch. Clicking it with no window open opens the Mouthtype window, and the Dock menu has Open Mouthtype above the standard Quit. |
 
 The choice applies as soon as you change it. A missing value means While a window is open. Mouthtype still launches as a menu bar app (`LSUIElement`) and switches at runtime.
+
+### iCloud sync
+
+**Settings > Mac > iCloud sync** keeps some of your libraries and settings the same on your Macs, through your own private iCloud database. It's off until you turn it on, and needs no Mouthtype account. The section only shows in a build of Mouthtype that has iCloud set up.
+
+| Syncs | Stays on each Mac |
+| --- | --- |
+| Your spellings, phrases and custom transforms | History, transcripts, saved audio and recordings |
+| App and website rules, and each context's tone, cleanup level, apps and sites | Stats and earned trophies |
+| Your shortcuts and mouse button, recording behavior, dictation language and Auto-detect list, and Match keyboard | Dismissed suggestions and downloaded models |
+| Cleanup settings and default tone, instructions for every app, Switch tone by voice and the translate target | The automation switch, Run a script and Include the text |
+| Type instead of paste apps, Paste with formatting apps and split-paste terminals | The send shortcut, Send after inserting apps, and Say a phrase at the end to send and its phrases |
+| Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers | Microphone choice and priority, audio and history retention, Pause history and Remap Fn |
+| Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader and Show trophies | Permissions, setup, the choice to go without Accessibility, a typing speed you measured earlier, the hidden sidebar, Launch at login, update checks and the sync switch itself |
+
+Automatic sending stays on each Mac, so turning sync on never makes another Mac press Return by itself.
+
+#### Turn it on
+
+1. Sign each of your Macs in to the same iCloud account.
+2. Turn on **Sync with iCloud** on each one.
+
+The first sync on a Mac deletes nothing. It adds what iCloud has and sends what only this Mac has. Where both have the same spelling, phrase, rule or setting, iCloud's copy replaces the one on this Mac. Turn it on first on the Mac whose copy you want to keep.
+
+After that, if two Macs changed the same thing, the newer change wins, and a change beats a delete. Mouthtype syncs a few seconds after you change something, when you switch to it, when your Mac wakes, every 30 minutes and when you click **Sync now**. Changes from your other Macs wait while you dictate, record a shortcut, transcribe a file or have an unsaved edit.
+
+#### Turn it off
+
+Turn off **Sync with iCloud**. What's on this Mac and what's in iCloud both stay. Mouthtype remembers what it last synced, so what you delete while sync is off is deleted from your other Macs after you turn it back on.
+
+#### When a lot is deleted
+
+If 10 or more of one kind of item are gone from a Mac, and that's at least half of them, that kind stops syncing and Mouthtype asks what to do:
+
+- **Delete everywhere** deletes them from iCloud and your other Macs. Your other Macs don't ask again.
+- **Put them back** brings back what iCloud has. A change of that kind that hadn't synced yet can lose to iCloud's copy.
+
+Smaller deletes sync without asking.
+
+#### A different iCloud account
+
+If a Mac signs in to another iCloud account, it stops syncing and says so. Turn sync off and on again to start with the new account. The old account's data is left as it is.
+
+#### Delete from iCloud
+
+**Delete from iCloud…** asks first, then removes Mouthtype's data from iCloud and turns sync off on this Mac. Your other Macs turn it off when they next check and find the data gone. Nothing in the libraries or settings on any Mac is deleted. To start again, turn sync back on. A Mac that had sync off during the delete turns it off again the first time you turn it on. Turn it on once more.
+
+#### Macs on an older version
+
+A Mac on an older Mouthtype that has sync leaves alone the kinds of item and settings it doesn't know. If the data in iCloud is in a format it can't read, it stops syncing and asks you to update. A version without sync doesn't take part.
+
+#### Where it's kept
+
+Your synced data is in the private database of your iCloud account. The contents of each item, including its name, are in a CloudKit [encrypted field](https://developer.apple.com/documentation/cloudkit/encrypting-user-data), which CloudKit encrypts with keys from your iCloud Keychain. Record names are scrambled with a key that's also kept in an encrypted field, so they don't show your words or app names. A format number isn't encrypted, and Apple can see how many records there are and when they change. Each Mac also keeps a copy of what it last synced in Mouthtype's [data folder](guides/privacy-and-data.md#where-the-data-lives).
+
+For each message you can see, look in [iCloud sync troubleshooting](TROUBLESHOOTING.md#icloud-sync).
 
 ### Updates
 

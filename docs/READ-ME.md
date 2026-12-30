@@ -419,7 +419,7 @@ Cleanup is off when the config has no `cleanup` key (`setup_speech.py` writes `b
 
 ## Local data and removal
 
-History, dictionary, settings and recordings are stored on your Mac. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
+History, dictionary, settings and recordings are stored on your Mac. If you turn on [iCloud sync](SETTINGS.md#icloud-sync) in a build that has it, your dictionary and many settings are also copied to your private iCloud. History and recordings aren't. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
 - In **Settings > Advanced > History and storage**, choose 1, 7, 14, 30 or 90 days, or No age limit, plus a 2 GB or 10 GB limit. Defaults stay 90 days and 2 GB.
 - Mouthtype applies the current limits at launch and about every six hours while idle, to files in the current archive. Recovery recordings and recordings without a History row follow the same limits after 30 days. Recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.

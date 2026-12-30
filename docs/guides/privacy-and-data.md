@@ -1,10 +1,12 @@
 # Privacy and data
 
-Mouthtype is built to keep your voice and text on your Mac. This page covers where things live and the few things that touch the network.
+Mouthtype is built to keep your voice and text on your Mac, unless you turn on iCloud sync for some of that text. This page covers where things live and the few things that touch the network.
 
 ## What stays on your Mac
 
 Recognition and cleanup run on your Mac, and your history, dictionary, settings and recordings are stored there. [Scripts and other programs you connect](#scripts-and-mcp-clients) can receive transcripts. Automation URLs carry a command and a page name, never text or audio.
+
+[iCloud sync](../SETTINGS.md#icloud-sync) is off unless you turn it on. It copies your spellings, phrases, custom transforms, Style rules and many settings to your own private iCloud database. History, audio, stats and trophies don't sync. [Where it's kept](../SETTINGS.md#where-its-kept) says what's encrypted.
 
 ## Where the data lives
 
@@ -17,8 +19,11 @@ The data directory is `~/Library/Application Support/Mouthtype`.
 | `meetings/audio/` | [Meeting recordings](../MEETINGS.md). They stay until you delete them or clear history. |
 | `meetings/text/` | Meeting transcripts and notes. They stay as long as their recordings. |
 | `dictionary.json` | Your spellings. |
-| `phrases.json` | Your transforms. |
+| `phrases.json` | Your phrases. |
+| `custom-transforms.json` | Your custom transforms. |
 | `dismissed-suggestions.json` | Dismissed suggestions. |
+| `sync-memory.json`, `sync-memory-settings.json` | A copy of what iCloud sync last agreed on, if you've used it. |
+| `sync-cloud.json` | Which iCloud data this Mac syncs with. |
 
 > [!WARNING]
 > Don't delete the data folder when upgrading. Mouthtype doesn't encrypt its database, recordings or backups.
@@ -99,6 +104,7 @@ While paused, a [meeting](../MEETINGS.md) saves no transcript or notes either. I
 - **Model downloads.** The speech model and detector on first launch, the optional Fast and Thorough cleanup models when you ask, and a roughly 100 MB extra model the first time you turn on Boost saved words (off by default). These need internet access.
 - **Translation languages.** If you set up Translate a take, macOS downloads the language from Apple when you ask.
 - **Website icons.** When you add a website to a Style list, Mouthtype asks that site, or its subdomains, for its home page and icon. The server sees ordinary request details, including your IP address and the `Mouthtype` User-Agent. Built-in sites make no icon requests.
+- **iCloud sync.** Off by default. When on, it sends what's listed under [iCloud sync](../SETTINGS.md#icloud-sync) to your private iCloud and gets your other Macs' changes.
 - **Update checks.** On by default and switchable in Settings → Mac. They and update downloads go over HTTPS, include no transcripts or recordings, and anonymous system profiling is disabled. Installation is always your choice.
 
 Ordinary request metadata is visible to the hosting providers, like any download.

@@ -17,6 +17,7 @@ See [known limits](KNOWN-LIMITS.md) for what hasn't been verified. Install steps
 | No text, or text in the wrong place | [Text didn't appear, or appeared in the wrong place](#text-didnt-appear-or-appeared-in-the-wrong-place) |
 | A take was interrupted or lost | [Recovering a take](#recovering-a-take) |
 | Updates don't show up | [Update checks](#update-checks) |
+| A message under iCloud sync | [iCloud sync](#icloud-sync) |
 | Glass is hard to read, or motion looks off | [Pill and card looks](#pill-and-card-looks) |
 
 ## Microphone or Accessibility isn't allowed
@@ -102,6 +103,45 @@ Likely cause: checks are off, or an install is waiting for a task to finish.
 
 > [!NOTE]
 > Alpha.1 to alpha.3 have no updater. Download the current build from the website once.
+
+## iCloud sync
+
+These show under **Settings → Mac → iCloud sync**. A line that starts "Last synced" under an error says when sync last worked. See [iCloud sync](SETTINGS.md#icloud-sync) for how it works.
+
+| Message | What to do |
+| --- | --- |
+| Waiting to sync | No sync has finished yet, or some changes are still waiting. Finish dictating or save your edit, then click **Sync now**. |
+| Syncing…, Last synced… | Nothing's wrong. |
+| 14 phrases are gone from this Mac. Delete them from iCloud and your other Macs too? | The number and kind vary. See [when a lot is deleted](SETTINGS.md#when-a-lot-is-deleted). |
+| Mouthtype can't read your phrases, so they aren't syncing. | The kind varies. Open its page in Mouthtype and check for an error. Update Mouthtype if another Mac has a newer version. |
+| Sign in to iCloud on this Mac to sync. | Sign in to iCloud in System Settings, then click **Sync now**. |
+| This Mac is signed in to a different iCloud account. Turn sync off and on again to use this one. | Do that to use the new account, or sign back in to the old one. |
+| Mouthtype couldn't reach iCloud, so it will try again later. | Check your internet connection. |
+| iCloud is busy, so Mouthtype will try again later. | Wait. **Sync now** is off until the wait ends. |
+| Your iCloud storage is full, so Mouthtype couldn't save its changes there. | Free up iCloud storage or get more, then click **Sync now**. |
+| Mouthtype couldn't find its data in iCloud. | Click **Sync now**. If it stays, turn sync off and on. |
+| Mouthtype's data was deleted in iCloud settings. | Turn sync off and on to send this Mac's copy again. |
+| Mouthtype's data was deleted from iCloud, so this Mac didn't send its copy back. | It was deleted from another Mac or in iCloud settings. Turn sync on to send this Mac's copy again. |
+| Your encrypted iCloud data was reset, so Mouthtype has to send its data again. | Click **Sync now**. |
+| Mouthtype has to read everything in iCloud again. | Click **Sync now**. |
+| There was too much to send to iCloud at once. | Click **Sync now**. |
+| Something changed in iCloud during the sync, so Mouthtype will look again next time. | Wait, or click **Sync now**. |
+| Your iCloud data is from a newer version of Mouthtype. Update Mouthtype to sync again. | Update Mouthtype on this Mac. |
+| Sync was last used by a newer version of Mouthtype. Update Mouthtype to sync again. | This Mac had a newer version before. Install it again, or a later one. |
+| Mouthtype couldn't read its sync data, so it changed nothing on this Mac. | Update Mouthtype on your Macs. If it stays, turn sync off and report it. |
+| Mouthtype couldn't read what it last synced, so it left your libraries as they are. | Update Mouthtype. If it stays, turn sync off and report it. |
+| Mouthtype couldn't lock your library files, so it left them as they are. | Quit other programs using Mouthtype's data, such as an MCP client, then click **Sync now**. |
+| Another program is changing your library. Try again. | Wait for it to finish, then click **Sync now**. |
+| A library changed while Mouthtype was syncing, so it will look again next time. | Wait, or click **Sync now**. |
+| Mouthtype couldn't check what it wrote to your libraries, so it will look again next time. | Check that your Mac has free disk space, then click **Sync now**. |
+| Mouthtype couldn't write to your library folder, so nothing was saved. | Check free disk space and that you can write to `~/Library/Application Support/Mouthtype`. |
+| Some changes from your other Macs couldn't be added on this Mac. | Something clashes here or can't be kept exactly, such as a shortcut already in use or a full phrase list. Change it, then click **Sync now**. Update Mouthtype if another Mac is newer. |
+| iCloud sync isn't available on this Mac. | Quit and reopen Mouthtype. If it stays, report it. |
+| This build of Mouthtype doesn't have iCloud sync. | Use a build with iCloud set up. |
+| iCloud couldn't sync. | The rest of the line is what iCloud reported. Click **Sync now** later. |
+| Deleted from iCloud. | The delete worked. |
+| Your data may still be in iCloud. Try again to be sure. | The delete didn't finish. Sync stays off. Fix what the first part of the message says, then click **Delete from iCloud…** again. |
+| This Mac is signed in to a different iCloud account, so nothing was deleted. | Sign in to the account that holds the data, then try again. |
 
 ## Pill and card looks
 

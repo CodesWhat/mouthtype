@@ -58,6 +58,15 @@
 - A paste with a numbered list isn't watched by Learn from my corrections, because an app that draws the list itself doesn't keep the numbers as text.
 - An editor that turns a formatted paste back into Markdown, or rewrites it in some other way, can't be confirmed, so Send after inserting and the spoken send phrase don't send there.
 
+## iCloud sync
+
+These apply to a build that has [iCloud sync](SETTINGS.md#icloud-sync).
+
+- Changes aren't pushed to your other Macs. Each one picks them up the next time it syncs.
+- A deleted item leaves an encrypted marker in iCloud, which still holds its name, such as the heard form or website, until you use **Delete from iCloud…**.
+- Transforms from two Macs can end up with the same name, or more than 20 of them.
+- The order of the apps and sites in a Style context isn't synced.
+
 ## Secure Input
 
 - Secure Input safeguards depend on the destination's accessibility metadata. A missing subrole can still be accepted when the app reports an allowed text role without secure or protected markers and no lookup failed. Requiring a writable value or a caret range has not been validated as a stronger discriminator.
