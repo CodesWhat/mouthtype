@@ -56,9 +56,25 @@ public enum SilenceTrimmer {
             let first = levels.firstIndex(where: { $0 >= threshold }),
             let last = levels.lastIndex(where: { $0 >= threshold })
         else { return nil }
-        let start = max(0, first * frameLength - Int(leadMargin * Double(sampleRate)))
-        let end = min(audio.count, (last + 1) * frameLength + Int(trailMargin * Double(sampleRate)))
-        return start..<end
+        func range(from first: Int, through last: Int) -> Range<Int> {
+            let start = max(0, first * frameLength - Int(leadMargin * Double(sampleRate)))
+            let end = min(audio.count, (last + 1) * frameLength + Int(trailMargin * Double(sampleRate)))
+            return start..<end
+        }
+        let kept = range(from: first, through: last)
+        guard threshold > minimumLevel,
+            let softFirst = levels.firstIndex(where: { $0 >= minimumLevel }),
+            let softLast = levels.lastIndex(where: { $0 >= minimumLevel })
+        else { return kept }
+        let wider = range(from: softFirst, through: softLast)
+        let extraMs = Double(wider.count - kept.count) * 1000 / Double(sampleRate)
+        guard extraMs >= TranscriptGuard.minVoicedMs else { return kept }
+
+        // A short loud sound can set the relative cutoff above the speech the quiet guard would keep.
+        let frameDb = levels.map { AudioFeatures.db(Double($0)) }
+        let floorDb = frameDb.sorted()[frameDb.count / 10]
+        let soft = QuietSpeech.voicedMs(samples: audio, frameDb: frameDb, floorDb: floorDb)
+        return soft >= TranscriptGuard.minVoicedMs ? wider : kept
     }
 
     /// The RMS of each whole frame.

@@ -75,7 +75,7 @@ public struct AudioFeatures: Equatable, Sendable {
         )
     }
 
-    private static func db(_ amplitude: Double) -> Double {
+    static func db(_ amplitude: Double) -> Double {
         max(silenceDb, 20 * log10(max(amplitude, 1e-9)))
     }
 }
