@@ -19,9 +19,11 @@ struct DictationSession: Sendable {
     var releasedInPasswordField = false
     /// Secure Input was on at the start or the release.
     var sawSecureInput = false
-    /// The take was meant for a password field, or started on the lock screen. Unless it is delivered, it keeps no text and
-    /// no audio.
-    var meantSecure: Bool { lockScreen == .counts || releasedInPasswordField || startFocus?.isSecure == true }
+    /// The take was meant for a password field, or started on the lock screen. Its audio stays in memory
+    /// and is never saved, even when it is delivered. Its words are written only once it has gone into a field.
+    var meantSecure: Bool {
+        lockScreen == .counts || releasedInPasswordField || startFocus?.isSecure == true
+    }
     var cleanupStyle: StyleOptions?
     /// The tone of the shortcut that started this take, for the take only. A spoken tone phrase wins over it.
     var shortcutTone: StylePreset?
@@ -78,6 +80,8 @@ struct TranscribedDictation: Sendable {
     /// The take began with a spoken tone phrase. `text` and `rawText` no longer hold it, and cleanup uses this tone for the
     /// take only. Nothing saved changes.
     var toneOverride: StylePreset?
+    /// What a secure take's row hasn't been given. It is written only if the take goes into a field.
+    var heldBack: TranscriptionRecord?
 }
 
 /// What a dictation's cleanup needs, read once so one dictation sees one set of switches.
@@ -210,6 +214,9 @@ struct DictationPipeline: Sendable {
     var smartDiagnostic: @Sendable (String) -> Void = { message in
         Log.cleaner.info("\(message, privacy: .public)")
     }
+    var cleanupDiagnostic: @Sendable (String) -> Void = { message in
+        Log.app.info("\(message, privacy: .public)")
+    }
 
     /// Cleanup slower than this is thrown away and the guarded text (after TranscriptGuard, before cleanup) goes out.
     /// The base covers a short take; each word of the take adds `cleanupBudgetPerWordMs`, because the deterministic
@@ -247,8 +254,7 @@ struct DictationPipeline: Sendable {
 
     /// Adds the next stretch of a recording in progress to its in-progress copy. False when it couldn't be written.
     func appendPartial(_ samples: [Float], session: DictationSession) async -> Bool {
-        // With no row, a copy left by a crash couldn't be told from an ordinary take's, so a secure take writes none.
-        guard let archive, archive.writesPartials, !session.historyPaused, session.rowOpen || !session.meantSecure else { return false }
+        guard let archive, archive.writesPartials, !session.historyPaused, !session.meantSecure else { return false }
         return await Task.detached {
             do {
                 try archive.appendPartial(samples: samples, id: session.id)
@@ -258,6 +264,21 @@ struct DictationPipeline: Sendable {
                 return false
             }
         }.value
+    }
+
+    /// For a take only its end shows to be secure, which has had an ordinary row and an in-progress copy until now. Marks
+    /// the row, then drops the copy once the save under way has finished, so nothing writes it back. With `reading`, returns
+    /// what the copy held, in memory, for a stop that comes back with nothing. Only a lost microphone can run those samples,
+    /// and reading a long take holds up whatever waits on this, so no other ending asks.
+    @discardableResult
+    func secureEndedTake(
+        _ session: DictationSession, after saving: Task<Void, Never>?, reading: Bool = false
+    ) async -> CapturedAudio? {
+        await markSecure(session)
+        await saving?.value
+        let held = reading ? await recoverPartial(session) : nil
+        discardPartial(session)
+        return held
     }
 
     /// A recording that was thrown away takes its in-progress copy with it.
@@ -330,12 +351,14 @@ struct DictationPipeline: Sendable {
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         takeSignposter.endInterval("features", featuresInterval)
         var audioPath: String?
-        // The row is marked before the audio is written, so a launch after a crash can tell whose audio it found. With no
-        // mark, nothing is written.
-        let marked = session.meantSecure ? await markSecure(session) : true
-        if !marked { archive?.discardPartial(id: session.id) }
+        // The row is marked so a launch after a crash scrubs it. A secure take's audio stays in memory, and a copy saved
+        // before the take was known to be one goes.
+        if session.meantSecure {
+            await markSecure(session)
+            archive?.discardPartial(id: session.id)
+        }
         // A paused take leaves no audio behind: nothing is archived and the row carries no path.
-        if let archive, !session.historyPaused, marked {
+        if let archive, !session.historyPaused, !session.meantSecure {
             let archiveInterval = takeSignposter.beginInterval("wav-archive")
             defer { takeSignposter.endInterval("wav-archive", archiveInterval) }
             do {
@@ -364,8 +387,8 @@ struct DictationPipeline: Sendable {
         return (features, audioPath != nil && (recorded || store == nil || !session.rowOpen))
     }
 
-    /// Marks the row as a password field's, which drops any text it holds. False when there is no row to mark.
-    @discardableResult func markSecure(_ session: DictationSession) async -> Bool {
+    /// Marks the row as a password field's, which drops any text it holds.
+    func markSecure(_ session: DictationSession) async {
         await write(session, "markSecure") { try await $0.markSecure(session.id) }
     }
 
@@ -479,18 +502,17 @@ struct DictationPipeline: Sendable {
             guardedText = kept.text
             shifted.text = raw.text
         }
-        await write(session, "recordTranscription") { [shifted, storedRaw] store in
-            try await store.recordTranscription(
-                session.id,
-                TranscriptionRecord(
-                    transcription: shifted, rawText: storedRaw, asrDoneMs: asrDoneMs, speechOnsetMs: onset,
-                    language: shifted.language?.code, boostTerms: transcription.boostTermsApplied,
-                    keepsText: !session.scrubsText
-                ))
-        }
+        let record = TranscriptionRecord(
+            transcription: shifted, rawText: storedRaw, asrDoneMs: asrDoneMs, speechOnsetMs: onset,
+            language: shifted.language?.code, boostTerms: transcription.boostTermsApplied,
+            keepsText: !session.scrubsText
+        )
+        let stored = session.meantSecure ? Self.wordless(record) : record
+        await write(session, "recordTranscription") { try await $0.recordTranscription(session.id, stored) }
         let guarded = earlyGuard ?? runGuard()
         guard !guarded.isEmpty else {
-            if !guarded.edits.isEmpty {
+            // A secure take that never went into a field has no edit rows, not even their counts.
+            if !guarded.edits.isEmpty, !session.meantSecure {
                 let edits = storedEdits(guarded.edits, session: session)
                 await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
             }
@@ -500,8 +522,21 @@ struct DictationPipeline: Sendable {
         return TranscribedDictation(
             text: guardedText ?? guarded.text, rawText: storedRaw, asrDoneMs: asrDoneMs, words: shifted.words,
             guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested,
-            sendPhrase: sendPhrase, toneOverride: toneOverride
+            sendPhrase: sendPhrase, toneOverride: toneOverride, heldBack: session.meantSecure ? record : nil
         )
+    }
+
+    /// A secure take's record until it goes into a field: the engine's numbers and nothing that shows what was said, not
+    /// even how many words.
+    private static func wordless(_ record: TranscriptionRecord) -> TranscriptionRecord {
+        var record = record
+        record.transcription.text = ""
+        record.transcription.words = []
+        record.transcription.boostTermsApplied = nil
+        record.rawText = ""
+        record.boostTerms = nil
+        record.keepsText = false
+        return record
     }
 
     func cleanupStyle(forBundleID bundleID: String?, websiteHost: String? = nil) -> StyleOptions {
@@ -524,7 +559,7 @@ struct DictationPipeline: Sendable {
     func clean(
         _ transcribed: TranscribedDictation, inputs: CleanupInputs, context: InsertionContext?, clipboard: String?,
         destination: S1MiniControls.Destination = .general, appName: String? = nil, codingTarget: Bool = false,
-        hintNames: [String] = []
+        hintNames: [String] = [], secure: Bool = false
     ) async -> CleanedDictation {
         let settings = inputs.settings
         guard settings.enabled else {
@@ -601,9 +636,11 @@ struct DictationPipeline: Sendable {
             record.outcome = "timeout"
             return timedOut()
         }
-        for note in result.notes { Log.app.info("cleanup note: \(note, privacy: .public)") }
+        // A note can name a saved phrase's trigger, which says what a secure take said.
+        if !secure { for note in result.notes { Log.app.info("cleanup note: \(note, privacy: .public)") } }
         let edits = transcribed.guardEdits + result.edits
-        Log.app.info("cleanup ok ms=\(ms, format: .fixed(precision: 2)) edits=\(edits.count)")
+        // How many edits a secure take needed says something about what it said.
+        cleanupDiagnostic("cleanup ok ms=\(String(format: "%.2f", ms))" + (secure ? "" : " edits=\(edits.count)"))
 
         let level = settings.level
         guard level.needsModel, !result.text.isEmpty, let smart else {
@@ -681,7 +718,7 @@ struct DictationPipeline: Sendable {
 
     /// The cleanup left nothing (the dictation was only fillers): the row ends as empty, its edits kept.
     func finishEmpty(_ cleaned: CleanedDictation, session: DictationSession) async {
-        if !cleaned.edits.isEmpty {
+        if !cleaned.edits.isEmpty, !session.meantSecure {
             let edits = storedEdits(cleaned.edits, session: session)
             await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
         }
@@ -693,7 +730,9 @@ struct DictationPipeline: Sendable {
         clock.milliseconds(from: session.keyDownAt, to: clock.nowNanos())
     }
 
-    func recordInsertion(_ result: DeliveryResult, session: DictationSession, cleaned: CleanedDictation? = nil) async {
+    func recordInsertion(
+        _ result: DeliveryResult, session: DictationSession, cleaned: CleanedDictation? = nil, heldBack: TranscriptionRecord? = nil
+    ) async {
         let insertDoneMs = clock.milliseconds(from: session.keyDownAt, to: clock.nowNanos())
         // A secure field keeps nothing of the take: the row is written with no text and scrubbed in one transaction, then its audio goes.
         // So does a take meant for one that never went into a field. Otherwise Secure Input alone (the field isn't confirmed
@@ -708,6 +747,10 @@ struct DictationPipeline: Sendable {
             }
             archive?.remove(id: session.id)
             return
+        }
+        // A secure take that went in keeps its words after all. Before the insertion, which moves the row's status on.
+        if let heldBack {
+            await write(session, "recordTranscription") { try await $0.recordTranscription(session.id, heldBack) }
         }
         let keptText = result.secureInputBlocked ? (cleaned?.text ?? result.finalText) : result.finalText
         await write(session, "recordInsertion") { store in

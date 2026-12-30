@@ -368,6 +368,47 @@ def focus_by_click(portal, x, y):
         portal.call(iface, 'Stop', '', (), path=session, bus_name=bus, timeout=2.0)
 
 
+# How long the shell may claim the target has focus, with the client not reporting it, before focus is moved again.
+FOCUS_RECOVERY_SECONDS = 4
+
+# The session starts in the Overview, which holds the keyboard while the shell still calls the activated window
+# focused. The first click closes it by picking the window; a click that misses leaves it up. Close it, and take focus
+# away because activating the already focused window is a no-op. Returns null unless the shell reports that focus.
+DROP_FOCUS_SCRIPT = (
+    "(() => { const w = global.get_window_actors().map(a => a.meta_window)"
+    ".find(m => m.get_gtk_application_id() === %r || m.get_wm_class() === %r);"
+    " if (!w || !w.has_focus()) return null;"
+    " const before = [Main.overview.visible, Main.actionMode, Main.modalCount];"
+    " if (before[0]) Main.overview.hide();"
+    " global.display.unset_input_focus(global.get_current_time());"
+    " const r = w.get_frame_rect(); return JSON.stringify([r.x, r.y, r.width, r.height, ...before]); })()")
+
+
+def wait_for_target_focus(portal, attempt, clicks, seconds=20):
+    """Poll attempt() until it returns the focused target. The shell can hold that its window has focus while the
+    client never got the keyboard; then drop focus, so the next attempt's activation really moves it, and queue one
+    click inside the window's frame on clicks."""
+    due = time.monotonic() + FOCUS_RECOVERY_SECONDS
+
+    def poll():
+        nonlocal due
+        value = attempt()
+        if value or time.monotonic() < due:
+            return value
+        due = time.monotonic() + FOCUS_RECOVERY_SECONDS
+        raw = shell_eval(portal, DROP_FOCUS_SCRIPT % (('app.mouthtype.Acceptance',) * 2))
+        if isinstance(raw, str):
+            x, y, width, height, overview, mode, modals = json.loads(raw)
+            clicks[:] = [(x + width // 2, y + height // 2)]
+            sys.stderr.write('focus recovery: overview=%s actionMode=%s modalCount=%s, dropped focus, click at %s\n'
+                             % (overview, mode, modals, clicks[0]))
+        else:
+            sys.stderr.write('focus recovery skipped: the shell does not report the target as focused\n')
+        return None
+
+    return wait_for(poll, seconds)
+
+
 def atspi_outline(atspi):
     """Applications and their top-level windows with states, for the failure message."""
     outline = []
@@ -476,7 +517,7 @@ def gnome_portal_component(root, env, processes):
         if restored != 'active' or consent_dialog(atspi) is not None:
             raise ValueError('Stored grant did not restart silently: ' + json.dumps(remote.snapshot()))
         restart_seconds = round(time.monotonic() - started, 2)
-        clicked = []
+        clicks = [(640, 400)]
         def focused_snapshot():
             return activated_snapshot(portal, input_snapshot)
 
@@ -485,10 +526,9 @@ def gnome_portal_component(root, env, processes):
                 PortalKeyboard(remote).tap(0xffe1)  # Shift_L: mutter only hands the client keyboard focus on input
             except Exception as exc:
                 sys.stderr.write('nudge failed: %s\n' % exc)
-            if not clicked:
-                clicked.append(1)
+            if clicks:
                 try:
-                    focus_by_click(portal, 640, 400)
+                    focus_by_click(portal, *clicks.pop())
                 except Exception as exc:
                     sys.stderr.write('click failed: %s\n' % exc)
             time.sleep(.3)
@@ -505,7 +545,7 @@ def gnome_portal_component(root, env, processes):
             return activated_snapshot(portal, input_snapshot, expected_pid=first.pid)
 
         try:
-            target = wait_for(focus_initial_target, 20)
+            target = wait_for_target_focus(portal, focus_initial_target, clicks)
         except TimeoutError:
             raise ValueError('AT-SPI never reported the target as focused: ' + json.dumps(atspi_outline(atspi))
                              + ' shell: ' + shell_windows(portal))

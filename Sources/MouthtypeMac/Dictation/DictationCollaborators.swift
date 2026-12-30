@@ -29,6 +29,8 @@ protocol DictationCapturing: AnyObject {
     /// `stopSalvaging` for a caller that blocks the main actor next: the stop doesn't wait for the main actor, so the
     /// microphone isn't held open meanwhile.
     func beginStopSalvaging() -> Task<CapturedAudio, any Error>
+    /// `stop` for the same kind of caller.
+    func beginStop() -> Task<CapturedAudio, any Error>
     /// What the recording in progress has captured from sample `offset` on, at most `maxCount` samples of it.
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
@@ -44,6 +46,8 @@ extension DictationCapturing {
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
     /// For fakes: this one does wait for the main actor. A real capture gives its own.
     func beginStopSalvaging() -> Task<CapturedAudio, any Error> { Task { try await stopSalvaging() } }
+    /// Runs as far as its first wait before returning, so the stop is under way however long the caller then blocks.
+    func beginStop() -> Task<CapturedAudio, any Error> { Task.immediate { try await stop() } }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
     func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
     var onInterrupted: (@MainActor () -> Void)? {
@@ -381,11 +385,13 @@ final class MicCapture: DictationCapturing {
     }
     func stop() async throws -> CapturedAudio { try await stop(salvaging: false) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop(salvaging: true) }
-    func beginStopSalvaging() -> Task<CapturedAudio, any Error> {
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error> { beginStop(salvaging: true) }
+    func beginStop() -> Task<CapturedAudio, any Error> { beginStop(salvaging: false) }
+    private func beginStop(salvaging: Bool) -> Task<CapturedAudio, any Error> {
         guard let held else { return Task { throw CaptureError.notRecording } }
         // The claim is read here. The stop itself runs on the capture's actor and never needs the main actor.
         let capture = capture
-        let stop = Task.detached(priority: Task.currentPriority) { try await capture.stop(held, salvaging: true) }
+        let stop = Task.detached(priority: Task.currentPriority) { try await capture.stop(held, salvaging: salvaging) }
         return Task { try settle(held, await stop.result) }
     }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {

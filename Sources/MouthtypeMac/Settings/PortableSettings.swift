@@ -88,6 +88,7 @@ import MouthtypeCore
             AchievementStore.counterDaysKey: "Achievement progress.",
             SettingsModel.sidebarHiddenKey: "This Mac's window layout.",
             "AppleActionOnDoubleClick": "A macOS setting the app only reads.",
+            SyncPreference.key: "A file must not turn on iCloud sync.",
             SettingsSync.readKey: "Sync bookkeeping.",
             StyleSync.lostKey: "Sync bookkeeping.",
         ]

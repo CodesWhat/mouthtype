@@ -18,6 +18,8 @@ public struct SyncReport: Sendable, Equatable {
     /// Sends iCloud didn't take, or that got no reply. They're merged again next run.
     public var unsent: Set<SyncID> = []
     public var sendError: String?
+    /// Why the send failed, when iCloud said.
+    public var sendFailure: CloudError?
     /// There were changes to make here and the check said not now.
     public var isPutOff = false
     /// The libraries kept changing, so it's left for the next run.
@@ -43,6 +45,7 @@ public actor SyncRunner {
     private let transport: any SyncTransport
     private let now: @Sendable () -> Date
     private let canApply: @Sendable () async -> Bool
+    private let wrote: @Sendable (Set<SyncKind>) async -> Void
     private var file: SyncMemoryFile
     /// For tests, which stop or interfere with a run between steps.
     private var step: @Sendable (Step) throws -> Void = { _ in }
@@ -58,20 +61,24 @@ public actor SyncRunner {
     private var generation = 0
 
     /// `stores` are the libraries in `folder`, one per kind. `canApply` is asked before a run makes another Mac's changes to them,
-    /// and says no while dictation is in progress or there are unsaved drafts.
+    /// and says no while dictation is in progress or there are unsaved drafts. `wrote` is told the kinds a run set out to write as
+    /// soon as the writing ends, however it ends, so what shows a library can read it again before anything saves over it.
     public init(
         folder: URL, stores: [any SyncStore], transport: any SyncTransport, hardwareID: String,
-        now: @escaping @Sendable () -> Date = { Date() }, canApply: @escaping @Sendable () async -> Bool = { true }
+        now: @escaping @Sendable () -> Date = { Date() }, canApply: @escaping @Sendable () async -> Bool = { true },
+        wrote: @escaping @Sendable (Set<SyncKind>) async -> Void = { _ in }
     ) {
         self.init(
             area: LibraryArea(folder: folder, stores: stores), memoryFolder: folder, transport: transport, hardwareID: hardwareID,
-            now: now, canApply: canApply)
+            now: now, canApply: canApply, wrote: wrote)
     }
 
     package init(
         area: any SyncArea, memoryFolder: URL, transport: any SyncTransport, hardwareID: String,
-        now: @escaping @Sendable () -> Date = { Date() }, canApply: @escaping @Sendable () async -> Bool = { true }
+        now: @escaping @Sendable () -> Date = { Date() }, canApply: @escaping @Sendable () async -> Bool = { true },
+        wrote: @escaping @Sendable (Set<SyncKind>) async -> Void = { _ in }
     ) {
+        self.wrote = wrote
         self.area = area
         self.transport = transport
         self.now = now
@@ -106,8 +113,12 @@ public actor SyncRunner {
     /// Takes in what's changed here without iCloud, so an edit keeps its time while there's no connection. It counts as a run:
     /// during one it asks for another, and a run asked for while it reads follows it. While a run waits on iCloud it's also taken
     /// in at once.
-    public func notice(approved: Set<SyncID> = []) async throws {
-        guard !isOff else { return }
+    public func notice(approved: Set<SyncID> = []) async throws { _ = try await noticeAndReport(approved: approved) }
+
+    /// `notice`, with the report of a run that followed it, or nil when none did. A `sync()` called while this one read
+    /// returned nil, and this is the only place its report goes.
+    public func noticeAndReport(approved: Set<SyncID> = []) async throws -> SyncReport? {
+        guard !isOff else { return nil }
         self.approved.formUnion(approved)
         isNoticeDue = true
         if isRunning {
@@ -117,19 +128,27 @@ public actor SyncRunner {
                 takeWaitingNotice()
                 await waitingNotice?.value
             }
-            return
+            return nil
         }
         isRunning = true
         defer { isRunning = false }
         do { try await takeNotice() } catch { if !isAskedAgain { throw error } }
-        if isAskedAgain { _ = try await runWhileAsked() }
+        return isAskedAgain ? try await runWhileAsked() : nil
     }
 
     private func runWhileAsked() async throws -> SyncReport {
         var report = SyncReport()
         while isAskedAgain {
             isAskedAgain = false
-            do { report = try await run() } catch { if !isAskedAgain { throw error } }
+            do {
+                report = try await run()
+                // After iCloud fails, when to go again is the caller's to say: at once could skip a wait it means to make. A notice
+                // that's due stays due.
+                if report.sendFailure != nil { isAskedAgain = false }
+            } catch {
+                if error is CloudError { isAskedAgain = false }
+                if !isAskedAgain { throw error }
+            }
         }
         return report
     }
@@ -193,6 +212,18 @@ public actor SyncRunner {
         try area.discardMarkers { try file.delete() }
     }
 
+    /// Forgets one kind, so its next sync is a first one: it only adds, and what iCloud has of it comes back. An edit of
+    /// that kind which hasn't been sent can lose to iCloud's copy. The other kinds keep their memory and what's waiting in it.
+    public func forget(_ kind: SyncKind) throws {
+        guard !isOff, FileManager.default.fileExists(atPath: file.url.path) else { return }
+        // Whatever was read before this is stale.
+        generation += 1
+        approved = approved.filter { $0.kind != kind }
+        var memory = try file.load()
+        memory.forget(kind)
+        try file.save(memory)
+    }
+
     private func endRun() {
         generation += 1
         isAskedAgain = false
@@ -230,7 +261,13 @@ public actor SyncRunner {
             }
             try file.save(plan.beforeWriting, beforeSending: true)
             try step(.savedBeforeWriting)
-            guard let result = try await unlessStopped(since: started, { try await area.write(plan, step: step) }) else { return report }
+            let writing: Result<SyncWriteResult?, any Error>
+            do { writing = .success(try await unlessStopped(since: started, { try await area.write(plan, step: step) })) } catch {
+                writing = .failure(error)
+            }
+            // Even after a throw or a turn off, since a library may have been written by then.
+            if !plan.writes.isEmpty { await wrote(Set(plan.writes.map(\.id.kind))) }
+            guard let result = try writing.get(), generation == started else { return report }
             let verified: Set<SyncID>
             switch result {
             case .stale(let reread):
@@ -249,6 +286,7 @@ public actor SyncRunner {
             if !plan.sends.isEmpty {
                 do { accepted = try await waitingOnCloud { try await transport.send(plan.sends) } } catch {
                     sendError = error.localizedDescription
+                    report.sendFailure = error as? CloudError
                 }
             }
             // Turned off or reset while sending. Not saving is as safe as a lost reply.
