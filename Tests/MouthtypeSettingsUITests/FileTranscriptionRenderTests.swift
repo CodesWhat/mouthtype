@@ -219,7 +219,7 @@ import Testing
 
     private func renderBoth(_ queue: FileTranscriptionQueue, name: String, size: NSSize = FileTranscriptionView.size) throws {
         for dark in [false, true] {
-            let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+            let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {}, remove: { _ in })
             let bitmap = try SettingsRender.render(view, dark: dark, size: size)
             #expect(bitmap.pixelsWide >= Int(size.width) && bitmap.pixelsHigh >= Int(size.height))
             try SettingsRender.save(bitmap, name: "\(name)-\(dark ? "dark" : "light")")

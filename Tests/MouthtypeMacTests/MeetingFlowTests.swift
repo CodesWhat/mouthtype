@@ -20,6 +20,7 @@ private final class Flow {
     let source = FakeMeetingSource()
     let workspace = NotificationCenter()
     let distributed = NotificationCenter()
+    let defaults = TestDefaults.make("meeting-flow")
     let screenState = FakeScreenState()
     var time: TimeInterval = 1_000
     var answer = true
@@ -54,15 +55,16 @@ private final class Flow {
 
     /// Also used after `AppDelegate.attach`, to take back what would ask or show.
     func fake(_ meeting: MeetingController) {
-        meeting.confirm = { [unowned self] in
+        meeting.confirm = { [unowned self] _ in
             asked += 1
             return answer
         }
+        meeting.historyPaused = { [unowned self] in HistoryPauseSetting.isPaused(defaults) }
         meeting.requestMicrophone = { .authorized }
         meeting.startFailed = { [unowned self] in failures.append($0) }
         meeting.showTranscripts = { [unowned self] in shows += 1 }
         meeting.openFolder = { [unowned self] in opened.append($0) }
-        meeting.list = { [unowned self] in listed.append(($0, $1)) }
+        meeting.list = { [unowned self] url, text, _ in listed.append((url, text)) }
         meeting.note = { [unowned self] in notes.append($0) }
     }
 
@@ -179,7 +181,7 @@ private final class QuietInput: CaptureInputDriving {
         let alert = MeetingConsent.alert()
         #expect(alert.messageText == "Record this meeting?")
         #expect(alert.informativeText.hasPrefix("Mouthtype will record your microphone and everything this Mac plays."))
-        #expect(alert.informativeText.hasSuffix("\n\nThe recording stays on this Mac until you delete it."))
+        #expect(alert.informativeText.hasSuffix("\n\nThe recording and its transcript stay on this Mac until you delete them."))
         #expect(alert.buttons.map(\.title) == ["Cancel", "Record"])
         #expect(alert.buttons[0].keyEquivalent == "\r" && alert.buttons[1].keyEquivalent.isEmpty)
         let escape = try #require(alert.window.contentView?.subviews.compactMap { $0 as? NSButton }.first { $0.keyEquivalent == "\u{1b}" })
@@ -217,7 +219,7 @@ private final class QuietInput: CaptureInputDriving {
         let flow = Flow()
         try flow.archive.appendPartial(samples: [0.1], id: "a")
         // Called from the recovery, which the start waits for.
-        flow.meeting.list = { _, _ in Departure.lock.leaveAndComeBack(flow) }
+        flow.meeting.list = { _, _, _ in Departure.lock.leaveAndComeBack(flow) }
         flow.meeting.finishLeftovers()
         await flow.start()
         #expect(flow.source.starts == 0)
@@ -283,7 +285,7 @@ private final class QuietInput: CaptureInputDriving {
         let (list, note) = (flow.meeting.list, flow.meeting.note)
         flow.fake(flow.meeting)
         // The delegate is weakly held by what it wired, so it rides along.
-        flow.meeting.list = { url, text in withExtendedLifetime(delegate) { list(url, text) } }
+        flow.meeting.list = { url, text, paused in withExtendedLifetime(delegate) { list(url, text, paused) } }
         flow.meeting.note = { text in withExtendedLifetime(delegate) { note(text) } }
         let picked = Picked()
         flow.meeting.showTranscripts = { picked.value.append(queue.shown?.model.filename ?? "") }
@@ -297,7 +299,7 @@ private final class QuietInput: CaptureInputDriving {
         let flow = Flow()
         let store = try TranscriptStore(url: TestScratch.folder("meeting-history").appendingPathComponent("mouthtype.sqlite"))
         let home = HomeLogModel(store: store)
-        home.meetingArchive = flow.archive
+        home.meetingStore = MeetingTextStore(recordings: flow.archive)
         var clearing = false
         home.clearingChanged = { clearing = $0 }
         home.meetingRecovery = {
@@ -535,10 +537,14 @@ private final class QuietInput: CaptureInputDriving {
     @Test func twoTonesComeOutAsTwoSpeakersAndTheSettingIsLeftAlone() async throws {
         let flow = Flow()
         let defaults = TestDefaults.make("meeting-speakers")
+        let notes = FakeNotesModel()
+        notes.reply = { _ in FakeNotesModel.notes("Two tones were heard.", items: ["Speaker 2 answers the low one."]) }
+        var copied: [String] = []
         let queue = FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: MacAudioFileDecoder(), engine: ToneEngine()) },
-            makeSpeakerDiarizer: { ToneSpeakers() }, defaults: defaults, copy: { _ in })
-        flow.meeting.list = { queue.add([$0], identifyingSpeakers: true, note: $1) }
+            makeSpeakerDiarizer: { ToneSpeakers() }, defaults: defaults, notesModel: notes, languageDetector: EnglishNotes(),
+            copy: { copied.append($0) })
+        flow.meeting.list = { url, text, _ in queue.add([url], identifyingSpeakers: true, note: text) }
         #expect(!queue.identifySpeakers)
 
         await flow.start()
@@ -552,6 +558,17 @@ private final class QuietInput: CaptureInputDriving {
         #expect(!queue.identifySpeakers && defaults.object(forKey: FileTranscriptionQueue.identifySpeakersKey) == nil)
         // Its speakers are what was asked for, so there is nothing to run again.
         #expect(!queue.canRunAgain(item))
+
+        queue.makeNotes(item.id)
+        await pollUntil { item.model.notes != nil }
+        #expect(notes.prompts.count == 1 && notes.prompts[0].user.contains("Speaker 1: Low.\n\nSpeaker 2: High."))
+        #expect(item.model.notes == MeetingNotes(summary: "Two tones were heard.", actionItems: ["Speaker 2 answers the low one."]))
+        item.model.copy()
+        #expect(
+            copied == [
+                "Summary\n\nTwo tones were heard.\n\nAction items\n\n- Speaker 2 answers the low one.\n\nTranscript\n\n"
+                    + "Speaker 1: Low.\n\nSpeaker 2: High."
+            ])
     }
 
     @Test func aNoteForNothingListedGoesWhenAFileIsAdded() {
@@ -572,7 +589,9 @@ private final class QuietInput: CaptureInputDriving {
                 resolveInput: { CaptureInputSelection(device: InputDevice(sampleRate: 48_000, channels: 1, id: 1), followsDefault: false) }))
         delegate.attach(flow.meeting)
         flow.fake(flow.meeting)
+        HistoryPauseSetting.set(true, in: flow.defaults)
         await flow.start()
+        HistoryPauseSetting.set(false, in: flow.defaults)
         flow.pass(1)
         flow.source.send([0.2])
 
@@ -586,6 +605,51 @@ private final class QuietInput: CaptureInputDriving {
         #expect(try AudioArchive.read(contentsOf: url).count == 2)
         await settle()
         #expect(flow.listed.isEmpty && flow.shows == 0 && !flow.indicator.isShown)
+        // A later launch has nothing to list, so nothing transcribes it unasked.
+        #expect(MeetingController.finishPartials(in: flow.archive).isEmpty)
+    }
+
+    private enum Pausing: CaseIterable { case atTheQuestion, duringTheRecording }
+
+    @Test(arguments: Pausing.allCases)
+    private func aMeetingRecordedWithHistoryPausedIsNotSavedAsText(pausing: Pausing) async throws {
+        let flow = Flow()
+        let delegate = AppDelegate.forTesting()
+        let store = flow.meeting.textStore
+        func makeQueue() -> FileTranscriptionQueue {
+            FileTranscriptionQueue(
+                makeJob: { AudioFileTranscription(decoder: MacAudioFileDecoder(), engine: ToneEngine()) }, defaults: flow.defaults,
+                meetingStore: { store }, copy: { _ in })
+        }
+        let queue = makeQueue()
+        delegate.fileTranscriptionQueue = queue
+        delegate.attach(flow.meeting)
+        let list = flow.meeting.list
+        flow.fake(flow.meeting)
+        flow.meeting.list = { url, text, paused in withExtendedLifetime(delegate) { list(url, text, paused) } }
+
+        if pausing == .atTheQuestion { HistoryPauseSetting.set(true, in: flow.defaults) }
+        await flow.start()
+        HistoryPauseSetting.set(pausing == .duringTheRecording, in: flow.defaults)
+        flow.pass(2, samples: tone(200, seconds: 2))
+        flow.meeting.stop()
+        await pollUntil { queue.items.first?.model.state == .finished }
+        store.flush()
+        await settle()
+
+        let item = try #require(queue.items.first)
+        let url = try #require(flow.recorder.outcome.flatMap { if case .saved(let url) = $0 { url } else { nil } })
+        let name = try #require(store.id(for: url))
+        #expect(await store.load(id: name) == nil)
+        #expect(item.model.isUnsaved)
+
+        // Opened later with History on, it is transcribed again and saved.
+        HistoryPauseSetting.set(false, in: flow.defaults)
+        let later = makeQueue()
+        await later.openMeeting(url)
+        await pollUntil { later.items.first?.model.state == .finished }
+        store.flush()
+        #expect(await store.load(id: name) != nil)
     }
 
     @Test func leftoversAreFinishedAndOneBadFileDoesntStopTheRest() async throws {
@@ -610,19 +674,21 @@ private final class QuietInput: CaptureInputDriving {
         #expect(flow.listed.isEmpty && flow.shows == 0)
     }
 
-    @Test func theMenuItemsFollowTheRecording() async {
+    @Test func theMenuItemsFollowTheRecording() async throws {
         let flow = Flow()
         let section = MeetingMenuSection(meeting: flow.meeting)
         let record = section.items[0]
-        let show = section.items[1]
-        #expect(record.title == "Record Meeting\u{2026}" && record.isEnabled && show.isHidden)
+        let meetings = section.items[1]
+        #expect(record.title == "Record Meeting\u{2026}" && record.isEnabled && meetings.isHidden)
         await flow.start()
         section.refresh()
         #expect(record.title == "Stop Meeting Recording" && record.isEnabled)
         flow.pass(1)
         NSApp.sendAction(record.action!, to: record.target, from: record)
         section.refresh()
-        #expect(record.title == "Record Meeting\u{2026}" && !show.isHidden && show.title == "Show Meeting Recordings")
+        #expect(record.title == "Record Meeting\u{2026}" && !meetings.isHidden && meetings.title == "Meetings")
+        let show = try #require(meetings.submenu?.items.last)
+        #expect(show.title == "Show Meeting Recordings")
         NSApp.sendAction(show.action!, to: show.target, from: show)
         #expect(flow.opened == [flow.archive.directory])
     }
@@ -671,7 +737,7 @@ private final class QuietInput: CaptureInputDriving {
         flow.fake(flow.meeting)
         delegate.settingsStore = store
         let home = delegate.settingsWindow.model.home
-        #expect(home.meetingArchive?.directory == flow.archive.directory)
+        #expect(home.meetingStore?.recordings.directory == flow.archive.directory)
 
         await flow.start()
         #expect(await home.clearHistory() == false)

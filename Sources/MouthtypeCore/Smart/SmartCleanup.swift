@@ -99,6 +99,8 @@ public actor SmartCleanup {
     public static let qualityBase = Duration.milliseconds(1200)
     public static let qualityPerWord = Duration.milliseconds(45)
     public static let qualityCap = Duration.seconds(16)
+    /// The longest a take waits, before its budget starts, for a meeting's notes call to stop. The worst measured stop is 0.5 s.
+    public static let notesSettleCap = Duration.seconds(2)
 
     /// 400 ms plus 16 ms a word, at most 5 s. The native model decodes about 8 ms a word on a quiet machine, so this
     /// leaves room for a loaded one. A take that finishes early returns early; the budget only bounds a stall.
@@ -136,6 +138,9 @@ public actor SmartCleanup {
     private var current: Task<Result<Draft, Error>, Never>?
     /// The explicit selected-text transform holding the model, if any. Dictation waits for it like a stuck generation.
     private var transforming: Task<Result<String, Error>, Never>?
+    /// `transforming`, when that is a meeting notes call. Nobody waits at the keyboard for one, so a take cancels it.
+    private var notesWork: Task<Result<String, Error>, Never>?
+    private let settleCap: Duration
     private var modelPaused = false
     private let customBudget: Bool
     private let languageDetector: (any LanguageDetector)?
@@ -145,8 +150,10 @@ public actor SmartCleanup {
     /// `thoroughLanguages` is the set of non-English languages Thorough runs in.
     public init(
         cleaner: any TextCleaner, budget: (@Sendable (Int) -> Duration)? = nil, languageDetector: (any LanguageDetector)? = nil,
-        thoroughLanguages: Set<DictationLanguage> = SmartLanguageSupport.thoroughLanguages
+        thoroughLanguages: Set<DictationLanguage> = SmartLanguageSupport.thoroughLanguages,
+        notesSettleCap: Duration = SmartCleanup.notesSettleCap
     ) {
+        settleCap = notesSettleCap
         self.languageDetector = languageDetector
         self.thoroughLanguages = thoroughLanguages
         self.cleaner = cleaner
@@ -183,6 +190,11 @@ public actor SmartCleanup {
         try await generate(prompt.user, context: CleanupContext(voiceEdit: prompt))
     }
 
+    /// Runs one call for a meeting's notes under the same rule. The output is raw model text for `MeetingNotesPrompt.parse`.
+    public func meetingNotes(_ prompt: MeetingNotesPrompt) async throws -> String {
+        try await generate(prompt.user, context: CleanupContext(meetingNotes: prompt))
+    }
+
     private func generate(_ text: String, context: CleanupContext) async throws -> String {
         func unloading() -> CleanerError {
             .unavailable(reason: "The cleanup model is unloading. Try again in a moment.")
@@ -206,12 +218,14 @@ public actor SmartCleanup {
             do { return .success(try await cleaner.clean(text, context: context)) } catch { return .failure(error) }
         }
         transforming = work
+        if context.meetingNotes != nil { notesWork = work }
         let outcome = await withTaskCancellationHandler {
             await work.value
         } onCancel: {
             work.cancel()
         }
         if transforming == work { transforming = nil }
+        if notesWork == work { notesWork = nil }
         return try outcome.get()
     }
 
@@ -267,7 +281,15 @@ public actor SmartCleanup {
             customBudget || cleaner.usesNativeControls
             ? budget(budgetWords)
             : Self.qualityAllowance(words: budgetWords, passes: settleCorrections ? 2 : 1)
-        let deadline = start + allowance
+        // A meeting's notes give way to a take: their call is cancelled and waited for before the take's budget starts, so a call
+        // that is slow to stop doesn't cost the take its cleanup. Past the cap it is waited for like any other.
+        var budgetStart = start
+        if let notes = notesWork {
+            notes.cancel()
+            _ = await Self.finished(notes, by: start + settleCap, clock: clock)
+            budgetStart = clock.now
+        }
+        let deadline = budgetStart + allowance
         // A generation that outlived its own timeout still holds the model; wait for it, within this budget.
         while true {
             if let busy = current {
