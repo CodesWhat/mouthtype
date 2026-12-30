@@ -19,24 +19,24 @@ Download the files for your distro and their `.sha256` files into an empty folde
 
 ```bash
 sha256sum -c mouthtype-linux_*_amd64.deb.sha256 mouthtype-linux-desktop_*_all.deb.sha256 &&
-  sudo apt install ./mouthtype-linux_*_amd64.deb ./mouthtype-linux-desktop_*_all.deb
-mouthtype-linux-setup
+  sudo apt install ./mouthtype-linux_*_amd64.deb ./mouthtype-linux-desktop_*_all.deb &&
+  mouthtype-linux-setup
 ```
 
 **Ubuntu 24.04** takes the core package only. The desktop package needs a newer `xdg-desktop-portal`, so there's no GNOME or KDE window.
 
 ```bash
 sha256sum -c mouthtype-linux_*_amd64.deb.sha256 &&
-  sudo apt install ./mouthtype-linux_*_amd64.deb
-mouthtype-linux-setup
+  sudo apt install ./mouthtype-linux_*_amd64.deb &&
+  mouthtype-linux-setup
 ```
 
 **Fedora 44** takes the pair:
 
 ```bash
 sha256sum -c mouthtype-linux-*.x86_64.rpm.sha256 mouthtype-linux-desktop-*.noarch.rpm.sha256 &&
-  sudo dnf install ./mouthtype-linux-*.x86_64.rpm ./mouthtype-linux-desktop-*.noarch.rpm
-mouthtype-linux-setup
+  sudo dnf install ./mouthtype-linux-*.x86_64.rpm ./mouthtype-linux-desktop-*.noarch.rpm &&
+  mouthtype-linux-setup
 ```
 
 The core package needs `ffmpeg` (on Fedora, Fedora's own or RPM Fusion's), `pw-record` and `notify-send`, and your package manager pulls them in.

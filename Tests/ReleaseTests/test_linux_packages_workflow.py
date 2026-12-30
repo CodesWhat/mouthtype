@@ -358,6 +358,14 @@ class SignTests(FakeGitHub):
                 self.assertEqual(self.signed(), ['bad.deb'])
                 self.assertEqual(self.uploaded_bundles(), ['bad.deb.sigstore.json'])
 
+    def test_signing_runs_from_main_or_a_release_tag_only(self):
+        script = run_script('sign', 'Validate tag', SIGN)
+        for ref, allowed in (('refs/heads/main', True), ('refs/tags/v1.2.3', True), ('refs/heads/dev/v0.8.0', False),
+                             ('refs/heads/main-2', False), ('refs/heads/refs/heads/main', False)):
+            with self.subTest(ref):
+                result = self.bash(script, self.directory, GITHUB_REF=ref)
+                self.assertEqual(result.returncode == 0, allowed, result.stdout)
+
     def test_a_dispatched_signature_from_main_is_kept(self):
         self.add('a.dmg')
         self.add_bundle('a.dmg', identity=IDENTITY.replace('tags/v1.2.3', 'heads/main'))
@@ -424,18 +432,18 @@ class GuideInstallTests(FakeGitHub):
         super().setUp()
         for name, script in (('sha256sum', FAKE_SHA256SUM),
                              ('sudo', '#!/usr/bin/env bash\necho "$*" >> "$FAKE_UPLOAD"\n'),
-                             ('mouthtype-linux-setup', '#!/usr/bin/env bash\n')):
+                             ('mouthtype-linux-setup', '#!/usr/bin/env bash\necho setup >> "$FAKE_UPLOAD"\n')):
             path = self.directory / 'bin' / name
             path.write_text(script)
             path.chmod(0o755)
 
-    def test_nothing_is_installed_unless_every_package_has_a_good_checksum(self):
+    def test_nothing_is_installed_or_set_up_unless_every_package_has_a_good_checksum(self):
         for guide in ('docs/guides/linux.md', 'docs/guides/linux-gnome-kde.md'):
             blocks = [block for block in re.findall(r'^```bash\n(.*?)^```', (ROOT / guide).read_text(), re.S | re.M)
                       if 'sha256sum' in block]
             self.assertEqual(len(blocks), 3, guide)
             for block in blocks:
-                self.assertTrue(block.endswith('\nmouthtype-linux-setup\n'), block)
+                self.assertTrue(block.endswith(' &&\n  mouthtype-linux-setup\n'), block)
                 install = next(line for line in block.splitlines() if 'sudo ' in line)
                 packages = [name for name in NAMES
                             if any(Path(name).match(word[2:]) for word in install.split() if word.startswith('./'))]
@@ -453,7 +461,9 @@ class GuideInstallTests(FakeGitHub):
                         # Without -e, as when the lines are pasted into a terminal.
                         subprocess.run(['bash', '--noprofile', '--norc', '-c', block], cwd=directory,
                                        env=self.environment, capture_output=True, timeout=60)
-                        self.assertEqual(self.uploaded.exists(), missing is None)
+                        ran = self.uploaded.read_text().splitlines() if self.uploaded.exists() else []
+                        self.assertEqual([line.split()[0] for line in ran],
+                                         [] if missing else [install.split()[1], 'setup'])
 
 
 class WorkflowShapeTests(unittest.TestCase):

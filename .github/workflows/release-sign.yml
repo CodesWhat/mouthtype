@@ -54,6 +54,11 @@ jobs:
             echo "::error::Unexpected release tag '${RELEASE_TAG}'"
             exit 1
           fi
+          # docs/SECURITY.md accepts signatures made from main or a release tag only.
+          if ! [[ "${GITHUB_REF}" =~ ^refs/(heads/main|tags/v.+)$ ]]; then
+            echo "::error::Run this from main, not ${GITHUB_REF}, or the signatures won't pass the documented check"
+            exit 1
+          fi
 
       - name: Download release assets
         run: |
