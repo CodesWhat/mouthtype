@@ -44,8 +44,9 @@ struct CloudKitStore: CloudStore {
         _ = try await mapped { try await database.save(CKRecordZone(zoneID: Self.zoneID)) }
     }
 
-    func deleteZone() async throws {
-        _ = try await mapped { try await database.deleteRecordZone(withID: Self.zoneID) }
+    func deleteZone(of account: String) async throws {
+        let zone = CKRecordZone.ID(zoneName: Self.zoneID.zoneName, ownerName: account)
+        _ = try await mapped { try await database.deleteRecordZone(withID: zone) }
     }
 
     func changes(since token: Data?) async throws -> CloudPage {

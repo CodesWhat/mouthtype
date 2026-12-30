@@ -10,6 +10,8 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Unsigned builds can't carry a profile.
+unset MOUTHTYPE_PROVISION_PROFILE MOUTHTYPE_ICLOUD_ENVIRONMENT
 
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1

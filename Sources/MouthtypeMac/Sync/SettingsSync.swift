@@ -12,10 +12,10 @@ import MouthtypeCore
     private static let alwaysRecorded: Set<String> = ["language.autoDetect"]
     /// Synced as kinds of their own.
     private static let separate: Set<String> = ["style.appRules", "style.contexts"]
-    /// A setting that isn't turned on, or added to, when one it needs came with it and didn't take.
-    private static let needs = ["send.byVoice": ["send.byVoicePhrases", "send.shortcut"], "send.apps": ["send.shortcut"]]
+    /// Stay on each Mac, so turning sync on never makes one press Return on its own.
+    private static let perMac: Set<String> = ["send.shortcut", "send.apps", "send.byVoicePhrases", "send.byVoice"]
 
-    static var settings: [PortableSetting] { PortableSettings.all.filter { !separate.contains($0.name) } }
+    static var settings: [PortableSetting] { PortableSettings.all.filter { !separate.union(perMac).contains($0.name) } }
 
     private let model: SettingsModel
     private let appVersion: String
@@ -85,6 +85,8 @@ import MouthtypeCore
         let verified = plan.writes.filter { write in
             switch write.id.kind {
             case .setting:
+                // Never applied. Memory takes the record, so it isn't planned again and reported as refused every run.
+                if Self.perMac.contains(write.id.key) { return true }
                 // A delete marker is never applied, whatever the name.
                 guard let value = write.value, let setting = Self.settings.first(where: { $0.name == write.id.key }) else { return false }
                 return Self.value(setting, in: model.defaults) == value
@@ -179,8 +181,7 @@ import MouthtypeCore
         var isShortcutRefused = false
         var isModelReady = false
         for change in changes {
-            guard let setting = PortableSettings.named(change.name), !(isShortcutRefused && change.name.hasPrefix("shortcut.")),
-                !isMissingWhatItNeeds(change, from: writes)
+            guard let setting = PortableSettings.named(change.name), !(isShortcutRefused && change.name.hasPrefix("shortcut."))
             else { continue }
             // The setters compare with what the model holds, so it has to match what is saved.
             if !isModelReady {
@@ -189,21 +190,6 @@ import MouthtypeCore
                 isModelReady = true
             }
             if setting.apply(change.value, model) != nil, change.name == PortableSettings.dictationShortcutName { isShortcutRefused = true }
-        }
-    }
-
-    /// Turning a setting off, or only taking from its list, needs nothing.
-    private func isMissingWhatItNeeds(_ change: SettingsImportPlan.Change, from writes: [SyncWrite]) -> Bool {
-        switch (change.currentValue, change.value) {
-        case (_, .bool(false)): return false
-        case (.array(let saved), .array(let incoming)) where incoming.allSatisfy(saved.contains): return false
-        default: break
-        }
-        return (Self.needs[change.name] ?? []).contains { needed in
-            guard let setting = Self.settings.first(where: { $0.name == needed }),
-                let incoming = writes.first(where: { $0.id.key == needed })
-            else { return false }
-            return Self.value(setting, in: model.defaults) != incoming.value
         }
     }
 

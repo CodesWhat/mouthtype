@@ -41,6 +41,12 @@ struct HotkeyInputMapper {
         }
     }
 
+    /// The hotkey is down, or for a shortcut made of modifiers, any one of its keys is.
+    var hotkeyTouched: Bool {
+        if case let .shortcut(shortcut) = source, shortcut.isModifier { return shortcutMatcher.anyKeyDown(of: shortcut) }
+        return hotkeyHeld
+    }
+
     mutating func resetCapsLockHold() {
         if case let .shortcut(shortcut) = source, shortcut.isCapsLock { shortcutMatcher = ShortcutMatcher() }
     }

@@ -725,6 +725,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, archive: archive, pipeline: pipeline, cards: presenter, pill: pill, clock: SystemDictationClock(),
                 launchedAt: launchedAt
             )
+            // Not behind the speech model like the offer: with one that won't load, this would never run.
+            Task { [recovery] in await recovery?.scrubSecureTakes() }
         }
         draftOffer = DraftOffer(recovery: .standard, cards: presenter)
         let ledger = CorrectionLedger()
@@ -850,20 +852,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     event, recording: dictation?.phase == .recording, fromMouse: self.hotkeyService?.pressFromMouse == true)
             else { return false }
             // A lock taken here has no take to end it.
-            if case .locked = event { self.hotkeyService?.releaseLock() }
+            if case let .locked(start, _) = event { self.hotkeyService?.releaseLock(startedAt: start) }
             return true
         }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
         dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
         dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
-        dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
+        dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock(startedAt: $0) }
         dictation.copyOnly = { [weak self] in self?.diagnostics.copyOnly == true }
         diagnostics.onCopyOnlyChange = { [weak self] in
             guard let self else { return }
             systemSection.update(accessibilityGranted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly)
         }
         dictation.onTakeEnded = { [weak self] in self?.hotkeyService?.takeEnded(startedAt: $0) }
-        dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
+        dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording(startedAt: $0) }
         menuBar.onStartDictation = { [weak dictation] in dictation?.enqueueAutomation(.toggle) }
         menuBar.onStopDictation = { [weak dictation] in dictation?.stopHandsFree() }
         menuBar.onCancelDictation = { [weak dictation] in
@@ -1521,10 +1523,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard shortcutSheet == nil else { return InputChange(error: "Finish changing the shortcut before changing recording behavior.") }
         guard let service = hotkeyService else { return InputChange() }
         let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? (inputTrusted() ? remapCoordinator.initialSource() : .fnFlag)
-        var carried = false
+        var carried: UInt64?
         do {
             let cancelledTake = try service.switchRecordingMode(mode, source: source)
-            carried = service.holdsLockedTake
+            carried = service.lockedTakeStart
             // Without the grant a running listener has already restarted, and a stopped one has nothing to start.
             if inputTrusted() { try service.start() }
             inputStarted = service.isRunning
@@ -1535,7 +1537,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             // The stopped service can restore the saved behavior without installing taps.
             _ = try? service.switchRecordingMode(RecordingModePreference.current())
             // The take is still recording, and stopping the listener dropped its lock.
-            if carried { service.adoptLockedRecording() }
+            if let carried { service.adoptLockedRecording(startedAt: carried) }
             remapCoordinator.deactivate()
             refreshGlobeCheck()
             return InputChange(

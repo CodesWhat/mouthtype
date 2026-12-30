@@ -38,7 +38,8 @@ public protocol CloudStore: Sendable {
     /// An ID for the signed-in iCloud account.
     func account() async throws -> String
     func makeZone() async throws
-    func deleteZone() async throws
+    /// `account` is what `account()` returned. It never deletes another account's zone, whoever is signed in by then.
+    func deleteZone(of account: String) async throws
     /// Everything since `token`, or everything there is when it's nil. It throws rather than leave out an item it couldn't read.
     func changes(since token: Data?) async throws -> CloudPage
     /// One atomic request: every item goes in or none does. Returns them with their new tags.

@@ -25,9 +25,6 @@ Natural speech in, clean text out.
 
 <hr>
 
-> [!IMPORTANT]
-> **Not verified on a device for 0.14.0:** fresh installation (including the redrawn Setup on macOS 27.3), dictating with Accessibility off in the running app, a screen lock during a take, an hour-long take, a 2 hour file on Whisper, updating while files are queued, the installer window in dark mode, VoiceOver (including voice edit, typing calibration and the trophy shelf and toast), voice edit after its final review fixes, FluidAudio 0.18 on real speech and long takes, the Notch pill style on a notched Mac and external displays, the Test microphone row on a real microphone, dropping a file on Transcribe Audio File, Bluetooth and USB microphones, Send after inserting, type instead of paste, paste with formatting and the spoken send phrase in a live app, the ten newest Beta languages with a fluent speaker, and the Japanese, Hindi and Tamil Beta paths with their 1.6 GB model download. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
-
 <h2 align="center">Contents</h2>
 
 - [Documentation](#documentation)
@@ -235,7 +232,7 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
 | **0.14.x** ✅ | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice, translate dictation, queue longer files and transcribe files from the command line |
 | **0.15** planned | Sync | Optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
-| **0.16** planned | Meetings and history | Capture meeting notes locally from the mic and system audio without a bot, ask about saved takes and mark up a screenshot while dictating |
+| **0.16** planned | Meetings | Capture meeting notes locally from the mic and system audio without a bot |
 | **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 
 **Still open:** fresh-install, VoiceOver, and Bluetooth and USB microphone verification, and wider app-compatibility testing. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
