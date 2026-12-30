@@ -133,11 +133,13 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
 private struct HeldReads: SyncArea {
     let base: SettingsSync
     let gate: @MainActor () -> Gate?
+    let isCancelled: @MainActor () -> Bool
 
     var memoryFileName: String { base.memoryFileName }
 
     nonisolated(nonsending) func read(_ memory: SyncMemory, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncLocalState? {
         await gate()?.wait()
+        if await isCancelled() { throw CancellationError() }
         return try await base.read(memory, step: step)
     }
 
@@ -166,6 +168,7 @@ private struct HeldReads: SyncArea {
     let workspace = CountingCenter()
     /// Holds the settings area's next reads.
     var settingsReadGate: Gate?
+    var isSettingsReadCancelled = false
     var hardware: String? = UUID().uuidString
     private(set) lazy var model: SettingsModel = makeModel()
 
@@ -191,7 +194,9 @@ private struct HeldReads: SyncArea {
             },
             isFileQueueBusy: { false }, appVersion: version, now: { clock.now() },
             sleep: { [sleeper] in try await sleeper.sleep($0) }, workspaceNotifications: workspace,
-            settingsArea: { [unowned self] in HeldReads(base: $0, gate: { self.settingsReadGate }) },
+            settingsArea: { [unowned self] in
+                HeldReads(base: $0, gate: { self.settingsReadGate }, isCancelled: { self.isSettingsReadCancelled })
+            },
             librariesChanged: { [unowned self] kinds in
                 changed.append(kinds)
                 model.spellings?.reload()
@@ -762,7 +767,7 @@ private struct HeldReads: SyncArea {
         let state = mac.folder.appendingPathComponent("sync-cloud.json")
         try FileManager.default.removeItem(at: state)
         // Another Mac deleted the data: a Mac that looks new would make it again.
-        try await mac.store.deleteZone()
+        try await mac.store.deleteZone(of: "me")
         await server.clearLog()
         await #expect(throws: CloudError.unreadable) { try await transport.fetch() }
         await #expect(throws: CloudError.unreadable) { try await transport.send([]) }
@@ -897,7 +902,324 @@ private struct HeldReads: SyncArea {
     }
 }
 
+/// What Settings asks of the owner.
+extension SyncOwnerTests {
+    private func phrase(_ index: Int, on mac: Mac) throws {
+        try mac.phrases.save(original: nil, phrase: Snippet(trigger: "trigger \(index)", expansion: "Text \(index)"))
+    }
+
+    private func removePhrases(_ count: Int, on mac: Mac) throws {
+        for snippet in try mac.phrases.all().prefix(count) { _ = try mac.phrases.remove(snippet) }
+    }
+
+    private func heldIDs(_ kind: SyncKind, on mac: Mac) -> [SyncID] {
+        if case .manyDeletes(let ids) = mac.owner.held[kind] { ids } else { [] }
+    }
+
+    /// Two Macs with the same 20 words and 20 phrases.
+    private func pair() async throws -> (Mac, Mac) {
+        let a = mac(), b = mac()
+        for index in 0..<20 {
+            try a.word("heard \(index)", "Written \(index)")
+            try phrase(index, on: a)
+        }
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        #expect(b.wordList.count == 20 && b.phraseList.count == 20)
+        return (a, b)
+    }
+
+    @Test func approvingSendsOnlyWhatWasShownAndAGrownBatchIsHeldAgain() async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        #expect(shown.count == 14)
+        try removePhrases(2, on: a)
+        a.owner.approve(shown)
+        try await a.idle()
+        #expect(heldIDs(.phrase, on: a).count == 16)
+        try await b.pass()
+        #expect(b.phraseList.count == 20)
+        a.owner.approve(heldIDs(.phrase, on: a))
+        try await a.idle()
+        #expect(a.owner.held.isEmpty)
+        try await b.pass()
+        #expect(b.phraseList.count == 4 && b.wordList.count == 20)
+    }
+
+    @Test func puttingBackRestoresOneKindAndKeepsTheOthers() async throws {
+        let (a, b) = try await pair()
+        try removePhrases(20, on: a)
+        try a.words.removeAll(try a.words.allRules())
+        try await a.pass()
+        #expect(heldIDs(.phrase, on: a).count == 20 && heldIDs(.spelling, on: a).count == 20)
+        a.owner.putBack(.phrase)
+        #expect(a.owner.held[.phrase] == nil)
+        try await a.idle()
+        #expect(a.phraseList.count == 20 && a.wordList.isEmpty)
+        #expect(heldIDs(.spelling, on: a).count == 20 && a.owner.held[.phrase] == nil)
+        try await b.pass()
+        #expect(b.phraseList.count == 20 && b.wordList.count == 20)
+    }
+
+    @Test func puttingBackAStyleKindUsesTheSettingsMemory() async throws {
+        let mac = mac()
+        var styles = AppCleanupStyles()
+        for index in 0..<12 {
+            try styles.set(bundleID: "test.app.\(index)", appName: "App \(index)", style: StylePreset.casual.options)
+        }
+        try styles.save(to: mac.defaults)
+        try await mac.turnOnAndSync()
+        try AppCleanupStyles().save(to: mac.defaults)
+        try await mac.pass()
+        #expect(heldIDs(.appRule, on: mac).count == 12)
+        mac.owner.putBack(.appRule)
+        try await mac.idle()
+        #expect((try AppCleanupStyles.load(mac.defaults)).entries.count == 12)
+        #expect(mac.owner.held.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func aChoiceMadeDuringAPassIsTakenAfterIt(putsBack: Bool) async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        a.owner.trigger()
+        try await until { gate.hasArrived }
+        if putsBack { a.owner.putBack(.phrase) } else { a.owner.approve(shown) }
+        await server.onCall(nil)
+        gate.open()
+        try await a.idle()
+        try await b.pass()
+        #expect(a.phraseList.count == (putsBack ? 20 : 6))
+        #expect(b.phraseList.count == (putsBack ? 20 : 6))
+        #expect(a.owner.held.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func aChoiceMadeWhileTurningOffWritesNothing(putsBack: Bool) async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        a.owner.trigger()
+        try await until { gate.hasArrived }
+        // One already waiting for the pass, and one asked for as sync goes off.
+        if putsBack { a.owner.putBack(.phrase) } else { a.owner.approve(shown) }
+        let off = Task { await a.owner.turnOff() }
+        try await until { !a.owner.isOn }
+        #expect(a.owner.isSwitching)
+        if putsBack { a.owner.putBack(.phrase) } else { a.owner.approve(shown) }
+        await server.onCall(nil)
+        gate.open()
+        await off.value
+        #expect(a.owner.status == .off && !a.owner.isSwitching)
+        let after = a.contents()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(a.contents() == after && a.phraseList.count == 6)
+        try await b.pass()
+        #expect(b.phraseList.count == 20)
+    }
+
+    @Test func offThenOnStartsOverWithANewAccountAndLeavesTheOldOnesData() async throws {
+        let mac = mac()
+        try mac.word("mouth type", "Mouthtype")
+        try await mac.turnOnAndSync()
+        let old = await server.items("me")
+        mac.store.signIn("other")
+        try mac.word("second", "Second")
+        try await mac.pass()
+        #expect(mac.owner.status == .failed(CloudError.accountChanged.localizedDescription))
+        #expect(await server.items("other").isEmpty)
+        await mac.owner.turnOff()
+        try await mac.turnOnAndSync()
+        #expect(mac.isSynced && mac.wordList.count == 2)
+        #expect(await !server.items("other").isEmpty)
+        #expect(await server.items("me") == old)
+    }
+
+    @Test func deletingFromAnotherAccountLeavesTheMemory() async throws {
+        let a = mac(), b = mac()
+        try a.word("mouth type", "Mouthtype")
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        await a.owner.turnOff()
+        try a.word("mouth type", "Edited while off")
+        a.store.signIn("other")
+        await #expect(throws: CloudError.accountChanged) { try await a.owner.deleteFromCloud() }
+        #expect(a.hasMemory)
+        a.store.signIn("me")
+        await server.fail(.account, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await a.owner.deleteFromCloud() }
+        #expect(a.hasMemory)
+        try await a.turnOnAndSync()
+        try await b.pass()
+        #expect(a.wordList == ["mouth type": "Edited while off"] && b.wordList == a.wordList)
+    }
+
+    /// Two Macs with the same 12 app rules, deleted on `a` and approved there, with the library read failed first so the
+    /// approval never reaches the settings runner.
+    private func approvalLeftQueued() async throws -> (Mac, Mac) {
+        let a = mac(), b = mac()
+        var styles = AppCleanupStyles()
+        for index in 0..<12 {
+            try styles.set(bundleID: "test.app.\(index)", appName: "App \(index)", style: StylePreset.casual.options)
+        }
+        try styles.save(to: a.defaults)
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        try AppCleanupStyles().save(to: a.defaults)
+        try await a.pass()
+        await server.fail(.changes, .error(.offline))
+        a.owner.approve(heldIDs(.appRule, on: a))
+        try await a.idle()
+        #expect(a.isFailed)
+        return (a, b)
+    }
+
+    private func appRules(_ mac: Mac) throws -> Int { try AppCleanupStyles.load(mac.defaults).entries.count }
+
+    @Test func puttingBackDropsAnApprovalStillQueued() async throws {
+        let (a, b) = try await approvalLeftQueued()
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        a.owner.trigger()
+        try await until { gate.hasArrived }
+        // Too late for this pass to reset anything, so only dropping the approval stops its deletes.
+        a.owner.putBack(.appRule)
+        await server.onCall(nil)
+        gate.open()
+        try await a.idle()
+        try await b.pass()
+        #expect(try appRules(a) == 12 && appRules(b) == 12)
+    }
+
+    @Test func aFailedResetSkipsItsAreaAndTriesAgain() async throws {
+        let (a, b) = try await approvalLeftQueued()
+        // The memory's replacement can't be made while a folder has its name.
+        let blocker = a.folder.appendingPathComponent(SettingsSync.fileName + ".new")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+        // Gone by the time the settings area would sync.
+        await server.onCall { if $0 == .changes { try? FileManager.default.removeItem(at: blocker) } }
+        a.owner.putBack(.appRule)
+        try await a.idle()
+        await server.onCall(nil)
+        #expect(a.isFailed && a.owner.held[.appRule] == nil)
+        #expect(try appRules(a) == 0)
+        try await a.pass()
+        try await b.pass()
+        #expect(try appRules(a) == 12 && appRules(b) == 12)
+    }
+
+    @Test func deletingWhileOfflineLeavesTheMemoryWithNothingSavedAboutTheData() async throws {
+        let mac = mac()
+        try await mac.turnOnAndSync()
+        await mac.owner.turnOff()
+        try FileManager.default.removeItem(at: mac.folder.appendingPathComponent("sync-cloud.json"))
+        await server.fail(.account, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await mac.owner.deleteFromCloud() }
+        #expect(mac.hasMemory)
+    }
+
+    @Test func aSecondChoiceIsIgnoredUntilAPassStartedSinceHasFinished() async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        // Each pass reads iCloud twice, the libraries first.
+        let first = Gate(), second = Gate()
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        await server.onCall {
+            guard $0 == .changes else { return }
+            let read = reads.withLock {
+                $0 += 1
+                return $0
+            }
+            if read == 1 { await first.wait() }
+            if read == 3 { await second.wait() }
+        }
+        a.owner.trigger()
+        try await until { first.hasArrived }
+        a.owner.approve(shown)
+        a.owner.putBack(.phrase)
+        #expect(a.owner.chosen == [.phrase])
+        first.open()
+        try await until { second.hasArrived }
+        // The pass that was already under way has finished.
+        #expect(a.owner.chosen == [.phrase])
+        a.owner.putBack(.phrase)
+        second.open()
+        try await a.idle()
+        await server.onCall(nil)
+        #expect(a.owner.chosen.isEmpty)
+        try await a.pass()
+        try await b.pass()
+        #expect(a.phraseList.count == 6 && b.phraseList.count == 6)
+    }
+
+    @Test func aPassWithACancelledReadEndsWaiting() async throws {
+        let mac = mac()
+        try await mac.turnOnAndSync()
+        mac.isSettingsReadCancelled = true
+        try await mac.pass()
+        #expect(mac.owner.status == .waiting)
+    }
+
+    @Test func aRefusedChangeIsSaidUntilItGoesThrough() async throws {
+        let a = mac(), b = mac()
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        let synced = try #require(b.owner.lastSynced)
+        let long = String(repeating: "x", count: 200)
+        try Data("[{\"heard\":\"a\",\"written\":\"\(long)\"}]".utf8).write(to: a.words.url)
+        try await a.pass()
+        for _ in 0..<2 {
+            try await b.pass()
+            #expect(b.owner.status == .failed(SyncOwner.refusedMessage))
+            #expect(b.owner.lastSynced == synced && b.wordList.isEmpty)
+            #expect(!b.sleeper.delays.contains(.seconds(30)))
+        }
+        try Data("[{\"heard\":\"a\",\"written\":\"A\"}]".utf8).write(to: a.words.url)
+        try await a.pass()
+        try await b.pass()
+        #expect(b.isSynced && b.wordList == ["a": "A"])
+    }
+
+    @Test func theOwnerSaysWhenItLastSyncedAndWhetherItsHeld() async throws {
+        let mac = mac()
+        #expect(!mac.owner.isOn && !mac.owner.hasCloudData && mac.owner.lastSynced == nil)
+        try mac.word("mouth type", "Mouthtype")
+        try await mac.turnOnAndSync()
+        let synced = try #require(mac.owner.lastSynced)
+        #expect(mac.owner.isOn && mac.owner.hasCloudData && !mac.owner.isHeld)
+        await server.fail(.changes, .error(.busy(retryAfter: 5)))
+        try await mac.pass()
+        #expect(mac.owner.isHeld && mac.owner.lastSynced == synced)
+        mac.sleeper.fire(.seconds(5))
+        try await until { !mac.owner.isHeld }
+        try await mac.idle()
+        await mac.owner.turnOff()
+        #expect(!mac.owner.isOn && mac.owner.lastSynced == nil && mac.owner.hasCloudData)
+        try await mac.owner.deleteFromCloud()
+        #expect(!mac.owner.hasCloudData)
+    }
+}
+
 @MainActor @Suite(.serialized) struct SyncAppDelegateTests {
+    @Test func settingsHasNoSyncWithoutTheEntitlement() throws {
+        let delegate = AppDelegate.forTesting()
+        #expect(!CloudKitStore.isEntitled && CloudKitStore.make() == nil)
+        #expect(delegate.syncSettings() == nil)
+        #expect(delegate.settingsWindow.actions.sync == nil)
+        let entitled = try #require(delegate.syncSettings(isEntitled: true))
+        #expect(entitled.owner.status == .off)
+        delegate.settingsWindow.close()
+    }
+
     @Test func theSettingsModelBuiltForSyncIsWiredAndMakesNoWindow() throws {
         let delegate = AppDelegate.forTesting()
         #expect(!delegate.settingsModelBuilt && !delegate.settingsWindowBuilt)

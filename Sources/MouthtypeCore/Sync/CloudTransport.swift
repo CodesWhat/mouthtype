@@ -7,7 +7,7 @@ import Foundation
 /// also tells the data this Mac joined from any that took its place. No records are kept on disk, only which account this Mac
 /// syncs with and the key of the data it joined, so every launch reads everything.
 public actor CloudTransport: SyncTransport {
-    static let stateFileName = "sync-cloud.json"
+    package static let stateFileName = "sync-cloud.json"
     /// The item that holds the name key. It's never a record.
     static let namesItem = "names"
     static let format: Int64 = 1
@@ -90,10 +90,20 @@ public actor CloudTransport: SyncTransport {
     /// sent to what comes after.
     public func deleteAll() async throws {
         try await alone { () async throws -> Void in
-            let account = try await accountHash()
-            if let state = try loadState(), state.account != account { throw CloudError.accountChanged }
-            try await deleteZoneIfThere()
+            let signedIn = try await store.account()
+            if let state = try loadState(), state.account != Self.hash(signedIn) { throw CloudError.accountChanged }
+            do { try await deleteZone(of: signedIn) } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {}
             try removeState()
+        }
+    }
+
+    /// Whether this Mac syncs with an account other than the one signed in. False when it has none yet.
+    public func isForAnotherAccount() async throws -> Bool {
+        try await alone { () async throws -> Bool in
+            // Asked first, so this fails while iCloud can't be reached even with nothing saved.
+            let account = try await accountHash()
+            guard let state = try loadState() else { return false }
+            return account != state.account
         }
     }
 
@@ -163,12 +173,12 @@ public actor CloudTransport: SyncTransport {
                 reset = true
                 cache = nil
                 // Not joined until the key has been read back, or a stop before then would look like another Mac's delete.
-                try await confirm(account)
+                let signedIn = try await confirm(account)
                 let leaving = State(account: account, joined: false, key: state?.key)
                 try saveState(leaving)
                 state = leaving
                 // The user can have deleted it in iCloud settings since the read.
-                do { try await store.deleteZone() } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {
+                do { try await deleteZone(of: signedIn) } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {
                     try await confirm(account)
                     if state?.key != nil { try stop(account, &state) }
                 }
@@ -315,12 +325,18 @@ public actor CloudTransport: SyncTransport {
 
     private static func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
 
-    private func accountHash() async throws -> String {
-        Self.hex(SHA256.hash(data: Data("mouthtype-cloud:\(try await store.account())".utf8)))
-    }
+    private func accountHash() async throws -> String { Self.hash(try await store.account()) }
 
-    private func deleteZoneIfThere() async throws {
-        do { try await store.deleteZone() } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {}
+    private static func hash(_ account: String) -> String { hex(SHA256.hash(data: Data("mouthtype-cloud:\(account)".utf8))) }
+
+    private func deleteZone(of signedIn: String) async throws {
+        do { try await store.deleteZone(of: signedIn) } catch let error as CloudError where error == .zoneMissing || error == .zoneDeletedByUser {
+            throw error
+        } catch {
+            // iCloud refuses a delete for an account that has since signed out, and the switch is what went wrong.
+            if let now = try? await store.account(), now != signedIn { throw CloudError.accountChanged }
+            throw error
+        }
     }
 
     /// Nil when there's no file. One that can't be read is never taken for none.
@@ -335,8 +351,11 @@ public actor CloudTransport: SyncTransport {
         return state
     }
 
-    private func confirm(_ account: String) async throws {
-        guard try await accountHash() == account else { throw CloudError.accountChanged }
+    @discardableResult
+    private func confirm(_ account: String) async throws -> String {
+        let signedIn = try await store.account()
+        guard Self.hash(signedIn) == account else { throw CloudError.accountChanged }
+        return signedIn
     }
 
     /// For a Mac holding a key when the data under it has gone, part way through a reset or not. It's saved as joined, so it
