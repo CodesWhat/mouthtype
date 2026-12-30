@@ -519,7 +519,7 @@ private func wait(until condition: () async -> Bool) async throws {
         #expect(await server.count(.deleteZone) == 1)
         #expect(await server.count(.makeZone) == 0)
         await server.onCall(nil)
-        await #expect(throws: CloudError.zoneDeletedByUser) { try await a.store.deleteZone() }
+        await #expect(throws: CloudError.zoneDeletedByUser) { try await a.store.deleteZone(of: "me") }
         try await expectStopped(a, a.transport)
     }
 
@@ -683,6 +683,30 @@ private func wait(until condition: () async -> Bool) async throws {
             // Saved before the switch as part way through, and left like that.
             #expect(a.state?.contains("\"joined\":false") == true)
         }
+    }
+
+    /// After the check and before the delete gets there, for "Delete from iCloud" and for the reset.
+    @Test(arguments: [false, true])
+    func aSwitchJustBeforeADeleteDeletesNothing(resetting: Bool) async throws {
+        let a = Device(server), other = Device(server, account: "other")
+        _ = try await a.transport.fetch()
+        _ = try await a.transport.send(many(1))
+        _ = try await other.transport.fetch()
+        _ = try await other.transport.send(many(2))
+        if resetting { await server.resetEncryption() }
+        let state = a.state, items = await server.items(), otherItems = await server.items("other")
+        let store = a.store
+        await server.onCall { if $0 == .deleteZone { store.signIn("other") } }
+        await server.clearLog()
+        await #expect(throws: CloudError.accountChanged) {
+            if resetting { _ = try await a.transport.fetch() } else { try await a.transport.deleteAll() }
+        }
+        #expect(await server.count(.deleteZone) == 1)
+        #expect(await server.count(.makeZone) == 0)
+        #expect(await server.items() == items)
+        #expect(await server.items("other") == otherItems)
+        // A reset saves that it's part way through before it deletes.
+        #expect(a.state == (resetting ? state?.replacingOccurrences(of: "\"joined\":true", with: "\"joined\":false") : state))
     }
 
     @Test func aResetThatFindsOtherDataStaysStoppedWhenThatGoesToo() async throws {

@@ -261,7 +261,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 openKeyboardSettings: { NSWorkspace.shared.open(GlobeKeyCheck.settingsURL) },
                 editDictionary: { [weak self] in self?.editDictionary() },
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
-                chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
+                chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater, sync: syncSettings())))
     var settingsWindowBuilt = false
     private(set) var settingsModelBuilt = false
     var settingsStore: TranscriptStore?
@@ -290,6 +290,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             isFileQueueBusy: { [weak self] in self?.fileTranscriptionQueue.isBusy == true },
             librariesChanged: { [weak self] in self?.reloadSyncedLibraries($0) }))
     private var builtSyncOwner: SyncOwner?
+
+    /// Nil in a build without the iCloud entitlement, so Settings shows nothing about sync. Building it turns nothing on.
+    func syncSettings(isEntitled: Bool = CloudKitStore.isEntitled) -> SyncSettings? {
+        isEntitled ? SyncSettings(owner: syncOwner) : nil
+    }
 
     /// Not in a smoke, self-test or probe run.
     private func startSync() {

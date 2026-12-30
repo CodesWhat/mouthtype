@@ -212,6 +212,18 @@ public actor SyncRunner {
         try area.discardMarkers { try file.delete() }
     }
 
+    /// Forgets one kind, so its next sync is a first one: it only adds, and what iCloud has of it comes back. An edit of
+    /// that kind which hasn't been sent can lose to iCloud's copy. The other kinds keep their memory and what's waiting in it.
+    public func forget(_ kind: SyncKind) throws {
+        guard !isOff, FileManager.default.fileExists(atPath: file.url.path) else { return }
+        // Whatever was read before this is stale.
+        generation += 1
+        approved = approved.filter { $0.kind != kind }
+        var memory = try file.load()
+        memory.forget(kind)
+        try file.save(memory)
+    }
+
     private func endRun() {
         generation += 1
         isAskedAgain = false

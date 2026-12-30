@@ -53,6 +53,13 @@ public struct SyncMemory: Sendable, Equatable, Codable {
 
     public init(macID: String) { self.macID = macID }
 
+    mutating func forget(_ kind: SyncKind) {
+        entries = entries.filter { $0.key.kind != kind }
+        writing = writing.filter { $0.key.kind != kind }
+        refused = refused.filter { $0.key.kind != kind }
+        joinedKinds.remove(kind)
+    }
+
     /// For a Mac that's a copy of another, as Migration Assistant makes. It keeps everything it knows and makes its own
     /// versions from here on.
     public func copied(toMac macID: String) -> SyncMemory {
