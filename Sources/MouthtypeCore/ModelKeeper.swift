@@ -1,4 +1,5 @@
 import Darwin
+import FluidAudio
 import Foundation
 
 /// FluidAudio deletes a model bundle that fails to load and downloads it again, so offline one passing failure leaves no
@@ -11,17 +12,18 @@ import Foundation
 enum ModelKeeper {
     typealias File = ModelCacheAdoption.Manifest.File
 
-    /// Runs `load`, which can delete files in `folder`. Its result or error comes back unchanged.
+    /// Runs `load`, which can delete files in `folder`. A failed load can retry once after replacing `repairingFile`.
     ///
     /// Loads of one folder take turns, for up to `wait`. Where no clone can be made, `load` runs without one.
     ///
     /// `provesModel` says a `load` that returns has loaded the model. Pass false for a step that only fetches or looks
     /// for files: its success keeps a clone an earlier call left.
     static func keeping<T: Sendable>(
-        _ folder: URL, pin: ModelPins.Pin, provesModel: Bool = true,
+        _ folder: URL, pin: ModelPins.Pin, provesModel: Bool = true, repairingFile: String? = nil,
         manifest: ModelCacheAdoption.Manifest? = ModelCacheAdoption.bundledManifest,
         clone: @Sendable (URL, URL) -> Bool = ModelKeeper.apfsClone,
         wait: Duration = .seconds(30),
+        fetchFile: @Sendable (ModelPins.Pin, String) async throws -> Data = ModelKeeper.fetchPinnedFile,
         load: @Sendable () async throws -> T
     ) async throws -> T {
         let fm = FileManager.default
@@ -48,7 +50,32 @@ enum ModelKeeper {
             if !cloned { try? fm.removeItem(at: copy) }
         }
         do {
-            let loaded = try await load()
+            let loaded: T
+            do {
+                loaded = try await load()
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError),
+                    let repairingFile, let file = files(of: pin, in: manifest).first(where: { $0.path == repairingFile }),
+                    file.sha256 != nil || file.blob != nil,
+                    fm.fileExists(atPath: folder.appendingPathComponent(file.path).path),
+                    !ModelCacheAdoption.filesMatch(folder: folder, files: [file])
+                else { throw error }
+
+                // Fetch just this file. FluidAudio's full download can change other files before it gets to the vocabulary.
+                let data = try await fetchFile(pin, file.path)
+                try Task.checkCancellation()
+                let staging = folder.appendingPathComponent(".repair-\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+                defer { try? fm.removeItem(at: staging) }
+                let candidate = staging.appendingPathComponent(file.path)
+                try data.write(to: candidate)
+                guard ModelCacheAdoption.filesMatch(folder: staging, files: [file]) else { throw error }
+                let target = folder.appendingPathComponent(file.path)
+                guard rename(candidate.path, target.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                loaded = try await load()
+            }
             // A model that loaded needs no clone, including one an earlier failed restore left. A step that proves nothing
             // takes back only its own.
             if provesModel || cloned { try? fm.removeItem(at: copy) }
@@ -57,6 +84,11 @@ enum ModelKeeper {
             putBack(from: copy, to: folder, pin: pin, manifest: manifest)
             throw error
         }
+    }
+
+    private static func fetchPinnedFile(_ pin: ModelPins.Pin, _ name: String) async throws -> Data {
+        let url = try ModelRegistry.resolveModel(pin.repo, name, revision: pin.revision)
+        return try await ModelHub.fetchFile(from: url, description: name)
     }
 
     /// Uses a clone a killed load left behind. Call before anything decides whether the model is there. Does nothing
@@ -190,6 +222,14 @@ enum ModelKeeper {
 
     private static func isPartial(_ path: String) -> Bool {
         path.hasSuffix(".partial") || path.hasSuffix(".partial.etag")
+    }
+
+    /// Optional cache work can defer if another operation (including the caller) already holds this lock.
+    static func withLockIfAvailable<T>(_ folder: URL, _ operation: () -> T) -> T? {
+        guard let lock = Lock(folder) else { return nil }
+        defer { lock.close() }
+        guard lock.take() else { return nil }
+        return operation()
     }
 
     /// An exclusive `flock` on a file beside the folder, so loads of one model take turns, here and in another process such

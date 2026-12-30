@@ -81,6 +81,118 @@ import os
             wait: wait, load: load)
     }
 
+    private let damagedVocabulary = Data("{\"a\":]}".utf8)
+
+    private func makeModelWithDamagedVocabulary() throws -> URL {
+        var damaged = good
+        damaged["vocab.json"] = damagedVocabulary
+        return try makeModel(damaged)
+    }
+
+    @Test func aCorruptVocabularyIsReplacedAndTheLoadSucceeds() async throws {
+        let folder = try makeModelWithDamagedVocabulary()
+        defer { remove(folder) }
+        let vocabulary = folder.appendingPathComponent("vocab.json")
+        let fresh = try #require(good["vocab.json"])
+        let loads = OSAllocatedUnfairLock(initialState: 0)
+        let loaded = try await ModelKeeper.keeping(
+            folder, pin: pin, repairingFile: "vocab.json", manifest: manifest,
+            fetchFile: { requestedPin, name in
+                #expect(requestedPin == pin)
+                #expect(name == "vocab.json")
+                let before = try Data(contentsOf: vocabulary)
+                #expect(before == damagedVocabulary)
+                return fresh
+            }
+        ) {
+            loads.withLock { $0 += 1 }
+            let data = try Data(contentsOf: vocabulary)
+            _ = try JSONSerialization.jsonObject(with: data)
+            return data
+        }
+        #expect(loaded == fresh)
+        #expect(loads.withLock { $0 } == 2)
+        #expect(contents(folder) == good)
+        #expect(!hasCopy(folder))
+    }
+
+    @Test func offlineWithACorruptVocabularyKeepsEveryModelFile() async throws {
+        let folder = try makeModelWithDamagedVocabulary()
+        defer { remove(folder) }
+        let before = contents(folder)
+        let downloads = OSAllocatedUnfairLock(initialState: 0)
+        await #expect(throws: URLError(.notConnectedToInternet)) {
+            try await ModelKeeper.keeping(
+                folder, pin: pin, repairingFile: "vocab.json", manifest: manifest,
+                fetchFile: { _, _ in
+                    downloads.withLock { $0 += 1 }
+                    throw URLError(.notConnectedToInternet)
+                }
+            ) {
+                try Self.purge(folder)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        #expect(downloads.withLock { $0 } == 1)
+        #expect(contents(folder) == before)
+        #expect(try String(contentsOf: marker(folder), encoding: .utf8) == pin.revision + "\n")
+        #expect(!hasCopy(folder))
+    }
+
+    @Test func aLoadFailureKeepsGoodVocabularyWithoutFetching() async throws {
+        let folder = try makeModel()
+        defer { remove(folder) }
+        let vocabulary = folder.appendingPathComponent("vocab.json")
+        let original = try Self.fileNumber(vocabulary)
+        let loads = OSAllocatedUnfairLock(initialState: 0)
+        await #expect(throws: CocoaError(.fileReadUnknown)) {
+            try await ModelKeeper.keeping(
+                folder, pin: pin, repairingFile: "vocab.json", manifest: manifest,
+                fetchFile: { _, _ in
+                    Issue.record("A matching vocabulary must not be downloaded again")
+                    return Data()
+                }
+            ) {
+                loads.withLock { $0 += 1 }
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        #expect(loads.withLock { $0 } == 1)
+        #expect(try Self.fileNumber(vocabulary) == original)
+        #expect(contents(folder) == good)
+    }
+
+    @Test func aSecondLoadFailureDoesNotRetryAgain() async throws {
+        let folder = try makeModelWithDamagedVocabulary()
+        defer { remove(folder) }
+        let vocabulary = folder.appendingPathComponent("vocab.json")
+        let fresh = try #require(good["vocab.json"])
+        let loads = OSAllocatedUnfairLock(initialState: 0)
+        let downloads = OSAllocatedUnfairLock(initialState: 0)
+        await #expect(throws: CocoaError(.fileReadUnknown)) {
+            try await ModelKeeper.keeping(
+                folder, pin: pin, repairingFile: "vocab.json", manifest: manifest,
+                fetchFile: { _, _ in
+                    downloads.withLock { $0 += 1 }
+                    return fresh
+                }
+            ) {
+                let attempt = loads.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 { throw CocoaError(.fileReadCorruptFile) }
+                if attempt == 2 {
+                    try damagedVocabulary.write(to: vocabulary)
+                    throw CocoaError(.fileReadUnknown)
+                }
+            }
+        }
+        #expect(loads.withLock { $0 } == 2)
+        #expect(downloads.withLock { $0 } == 1)
+        #expect(!hasCopy(folder))
+    }
+
     @Test func aLoadThatWorksLeavesNoCopy() async throws {
         let folder = try makeModel()
         defer { remove(folder) }
