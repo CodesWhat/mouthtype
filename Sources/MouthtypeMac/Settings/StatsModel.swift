@@ -46,10 +46,6 @@ import Observation
             @escaping @Sendable (Error) -> Void,
             @escaping @Sendable (StatsSnapshot) -> Void
         ) -> TakesObservation?
-    /// Where the accepted typing speed lives. The time-saved numbers compare against it.
-    @ObservationIgnored let defaults: UserDefaults
-    /// The typing calibration card's model. Accepting or resetting a result re-reads the numbers at the new speed.
-    @ObservationIgnored private(set) var calibration: TypingCalibrationModel!
     /// The trophy shelf's model. It re-evaluates whenever a new snapshot arrives, off the main thread.
     @ObservationIgnored let achievements: AchievementModel
     @ObservationIgnored private var achievementTask: Task<Void, Never>?
@@ -65,9 +61,8 @@ import Observation
     init(store: TranscriptStore? = nil, observing: Bool = true, defaults: UserDefaults = .standard) {
         self.isActive = observing
         self.store = store
-        self.defaults = defaults
         achievements = AchievementModel(defaults: defaults)
-        // The speed is read for every query, so an accepted result reaches the next read without rebuilding the closures.
+        // Read the speed for each query so an imported value reaches the next snapshot.
         // UserDefaults reads are thread-safe, but the class isn't marked Sendable.
         nonisolated(unsafe) let shared = defaults
         fetch = { store, now, zone in
@@ -78,7 +73,6 @@ import Observation
                 typingWPM: TypingBaselinePreference.current(shared), timeZone: zone, now: clock, onError: onError,
                 onChange: onChange)
         }
-        calibration = TypingCalibrationModel(defaults: defaults, onAccepted: { [weak self] in self?.typingBaselineChanged() })
         counterObserver = NotificationCenter.default.addObserver(
             forName: .achievementCounterChanged, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.countersChanged() } }
@@ -166,10 +160,12 @@ import Observation
         }
     }
 
-    /// The accepted typing speed changed: re-read at the new speed. An observing model restarts its observation, which reads
+    /// An older file supplied a saved typing speed: re-read at the new speed. An observing model restarts its observation, which reads
     /// at once. One that isn't observing (the page is closed) just loads when it has a store, so the next open is current.
     func typingBaselineChanged() {
         guard store != nil else { return }
+        lifecycleGeneration += 1
+        achievementTask?.cancel()
         if isActive { observe() } else { Task { await load() } }
     }
 
@@ -237,8 +233,8 @@ import Observation
         let (instant, zone) = (now(), timeZoneProvider())
         let revision = store.inputsRevision
         achievementTask = Task { [achievements] in
-            await achievements.refresh(snapshot: snapshot, now: instant, timeZone: zone, revision: revision) { calibrated in
-                try store.achievementExtras(calibrated: calibrated)
+            await achievements.refresh(snapshot: snapshot, now: instant, timeZone: zone, revision: revision) {
+                try store.achievementExtras()
             }
         }
     }

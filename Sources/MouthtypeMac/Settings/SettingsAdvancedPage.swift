@@ -48,14 +48,6 @@ extension SettingsView {
                 .spokenEmoji, isOn: Binding(get: { model.cleanup.spokenEmoji }, set: { model.setSpokenEmoji($0) }),
                 identifier: "settings-spoken-emoji")
             SettingsToggleRow(.numbers, isOn: Binding(get: { model.cleanup.numbers }, set: { model.setNumbers($0) }), identifier: "settings-numbers")
-            SettingsToggleRow(
-                .lowercaseStarts,
-                isOn: Binding(get: { model.cleanup.style.capitalisation == .lowercase }, set: { model.setLowercaseStarts($0) }),
-                identifier: "settings-lowercase-starts")
-            SettingsToggleRow(
-                .finalStop,
-                isOn: Binding(get: { model.cleanup.style.endingPunctuation == .dropFinalFullStop }, set: { model.setDropFinalStop($0) }),
-                identifier: "settings-drop-final-stop")
         }.disabled(!sharedControlsEnabled).id(AdvancedSection.tone)
         SettingsSection(title: "Delivery") {
             SettingsRow(.splitPastes) { EmptyView() }

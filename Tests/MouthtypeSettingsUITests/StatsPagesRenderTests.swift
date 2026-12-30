@@ -81,7 +81,7 @@ import MouthtypeCore
         FontRegistry.registerBundledFonts()
         let page = StatsPage(snapshot: Self.snapshot, now: Self.now, timeZone: Self.zone, achievements: achievements)
         let size = NSSize(width: width, height: 1_600)
-        let content = page.overview.padding(.horizontal, 40).frame(maxHeight: .infinity, alignment: .top).background(DesignPalette.panel)
+        let content = page.padding(.horizontal, 40).frame(maxHeight: .infinity, alignment: .top).background(DesignPalette.panel)
         let bitmap = SettingsRender.srgb(try SettingsRender.render(content, dark: false, size: size))
         let scale = bitmap.pixelsWide / Int(width)
         let (columns, rows) = (Int(width), Int(size.height))
@@ -113,7 +113,7 @@ import MouthtypeCore
 
     private func achievements(enabled: Bool) async -> AchievementModel {
         let model = AchievementModel(defaults: TestDefaults.make("StatsCardHeights"))
-        await model.refresh(snapshot: Self.snapshot, now: Self.now, timeZone: Self.zone) { _ in AchievementExtras(days: [], distinctApps: 2) }
+        await model.refresh(snapshot: Self.snapshot, now: Self.now, timeZone: Self.zone) { AchievementExtras(days: [], distinctApps: 2) }
         if !enabled { model.setEnabled(false) }
         return model
     }
@@ -154,6 +154,8 @@ import MouthtypeCore
         #expect(StatsFormat.savedHeadline(minutes: 60) == "1 hour you didn’t have to type.")
         #expect(StatsFormat.savedHeadline(minutes: 45) == "45 minutes you didn’t have to type.")
         #expect(StatsFormat.savedHeadline(minutes: 0.2) == "Nothing saved yet.")
+        #expect(StatsHero.lead(minutes: 60) == "About 1 hour you didn’t have to type")
+        #expect(StatsHero.lead(minutes: 0.2) == "Nothing saved yet")
         #expect(StatsFormat.talking(minutes: 22 * 60 + 10) == "22 h 10 min" && StatsFormat.talking(minutes: 0) == "0 min")
         #expect(StatsFormat.recordDate("2026-10-09", today: "2026-10-18") == "Oct 9")
         #expect(StatsFormat.recordDate("2025-10-09", today: "2026-10-18") == "Oct 9, 2025")

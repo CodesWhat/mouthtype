@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On Mac, Settings is shorter. The Advanced page is always there, and one Show trophies switch replaces two. The typing speed test, Lowercase sentence starts and Drop the final period are gone. What you'd already chosen or measured still applies.
 - On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.
 - Home keeps Copy visible and puts other take actions in a three-dot menu. Style and custom transforms also have row menus.
 - The Home shortcut looks like a key. Setup’s progress line ends at the current step. Stats groups have consistent spacing, Stats sections sit on light backgrounds of matching height, and import windows put the filename below the title.

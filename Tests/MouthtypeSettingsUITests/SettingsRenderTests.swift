@@ -24,14 +24,12 @@ import MouthtypeCore
                 #expect(bitmap.pixelsWide >= 1350 && bitmap.pixelsHigh >= 850)
                 try SettingsRender.save(bitmap, name: "settings-\(page.rawValue)-\(appearance)")
             }
-            model.setAdvancedOptions(true)
             for page in SettingsModalPage.allCases {
                 model.modalPage = page
                 let bitmap = try SettingsRender.renderModal(model: model, actions: actions, dark: appearance == "dark")
                 #expect(bitmap.pixelsWide >= 760 && bitmap.pixelsHigh >= 540)
                 try SettingsRender.save(bitmap, name: "settings-modal-\(page.rawValue)-\(appearance)")
             }
-            model.setAdvancedOptions(false)
         }
         #expect(controller.window?.isVisible == false)
     }

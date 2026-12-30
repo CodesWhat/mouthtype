@@ -129,9 +129,10 @@ import Observation
 
     private var measuredTestTake: SetupSpeed? {
         guard testTakeSucceeded, case let .finished(outcome)? = testTake?.state else { return nil }
+        let savedTypingWPM = TypingBaselinePreference.saved(defaults)
         return SetupSpeed(
-            transcript: outcome.transcript, speechMs: outcome.speechMs, typingWPM: TypingBaselinePreference.current(defaults),
-            typingIsMeasured: TypingBaselinePreference.isAccepted(defaults))
+            transcript: outcome.transcript, speechMs: outcome.speechMs, typingWPM: savedTypingWPM ?? StatsEngine.defaultTypingWPM,
+            typingIsMeasured: savedTypingWPM != nil)
     }
 
     /// Goes to the test take again, from its result or from Done.

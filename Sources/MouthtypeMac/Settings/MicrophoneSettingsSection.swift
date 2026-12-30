@@ -83,7 +83,7 @@ struct MicrophoneTestRows: View {
     }
 }
 
-/// Microphone page: rank your inputs, the first one connected wins the take. While the list isn't the chosen microphone, one row switches to it.
+/// Microphone page: rank your inputs, the first one connected wins the take.
 struct MicrophonePriorityRows: View {
     @Bindable var model: MicrophoneSettingsModel
 
@@ -126,11 +126,6 @@ struct MicrophonePriorityRows: View {
                     .disabled(priority.devices.isEmpty)
                 if priority.devices.isEmpty { ModalCardNote(text: "Add a microphone before turning off System Default fallback.") }
                 ModalCardNote(text: SettingsFootnote.priority)
-            } else {
-                SettingsRow(.microphonePriority) {
-                    Button("Use priority list") { model.choose(.priorityList) }.buttonStyle(.settings).fixedSize()
-                        .accessibilityIdentifier("settings-microphone-priority")
-                }
             }
         }
     }

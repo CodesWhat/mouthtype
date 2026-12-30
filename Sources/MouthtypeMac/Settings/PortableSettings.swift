@@ -52,7 +52,7 @@ import MouthtypeCore
     static let translateShortcutName = "shortcut.translate"
     static func toneShortcutName(_ tone: StylePreset) -> String { "shortcut.tone.\(tone.rawValue)" }
 
-    /// Never exported or imported.
+    /// Left out of export and sync.
     static var excluded: [String: String] {
         var keys: [String: String] = [
             AutomationRouter.enabledKey: "A file must not open the app to other programs.",
@@ -73,9 +73,10 @@ import MouthtypeCore
             AccessibilityAccess.promptedKey: "Permission bookkeeping.",
             SetupLaunchPolicy.presentedKey: "Setup bookkeeping.",
             CopyOnlyPreference.key: "A choice about this Mac's Accessibility grant.",
-            TypingBaselinePreference.key: "Your typing baseline, measured on this Mac.",
+            TypingBaselinePreference.key: "A typing speed saved on this Mac. Older files can supply it on import.",
             CleanupSettings.Key.legacyEnabled: "Replaced by the cleanup level and only read once.",
             PillSizePreference.legacyKey: "Replaced by the pill size and only read once.",
+            AchievementStore.legacyShelfHiddenKey: "Replaced by Show trophies and only read once.",
             AchievementStore.earnedKey: "Achievement progress.",
             AchievementStore.approximateKey: "Achievement progress.",
             AchievementStore.seenKey: "Achievement progress.",
@@ -281,10 +282,7 @@ import MouthtypeCore
                 describe: toneName,
                 apply: { tone, model in
                     guard let options = tone.options else { return "Unknown tone." }
-                    // Excited has no switch of its own, so start from the preset that sets it, then set the two switches.
-                    model.setTone(options.excited ? .excited : .formal)
-                    model.setLowercaseStarts(options.capitalisation == .lowercase)
-                    model.setDropFinalStop(options.endingPunctuation == .dropFinalFullStop)
+                    model.setDefaultTone(options)
                     return nil
                 }),
             .make(
@@ -814,14 +812,8 @@ import MouthtypeCore
                 "app.easyReader", "Easy Reader", SettingsModel.easyReaderKey,
                 read: { $0.bool(forKey: SettingsModel.easyReaderKey) }, set: { $0.setEasyReader($1) }),
             toggle(
-                "app.advancedOptions", "Advanced options", SettingsModel.advancedOptionsKey,
-                read: { $0.bool(forKey: SettingsModel.advancedOptionsKey) }, set: { $0.setAdvancedOptions($1) }),
-            toggle(
-                "trophies.achievements", "Trophies", AchievementStore.enabledKey,
+                "trophies.achievements", "Show trophies", AchievementStore.enabledKey,
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
-            toggle(
-                "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,
-                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1) }),
         ]
     }
 

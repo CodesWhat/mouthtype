@@ -80,7 +80,7 @@ import Testing
 
         _ = try store.stats(now: now, timeZone: utc)
         _ = try store.statsSnapshot(now: now, timeZone: utc)
-        let extras = try store.achievementExtras(calibrated: false)
+        let extras = try store.achievementExtras()
         #expect(extras.days.count == 5)
 
         // Last: recovery ends the unfinished rows, which changes them.

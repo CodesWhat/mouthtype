@@ -5,14 +5,19 @@ struct SavedSpellingsPage: View {
     var model: SettingsModel
 
     var body: some View {
-        if let editor = model.spellings, let suggestions = model.spellingSuggestions {
-            SpellingEditorView(
-                editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced(.boostWords) } })
+        if let spellingEditor {
+            spellingEditor
         } else {
             DesignPage(title: SettingsPage.dictionary.headline, titleIdentifier: "dictionary-title") {
                 WordsEmptyNote(text: "Saved spellings are unavailable.", identifier: "spelling-unavailable")
             }
         }
+    }
+
+    var spellingEditor: SpellingEditorView? {
+        guard let editor = model.spellings, let suggestions = model.spellingSuggestions else { return nil }
+        return SpellingEditorView(
+            editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced(.boostWords) } })
     }
 }
 

@@ -63,7 +63,7 @@ public enum AchievementEngine {
     ) -> [AchievementShelfEntry] {
         let earned = store.earned, approximate = store.approximate, seen = store.seen
         let byID = Dictionary(statuses.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return catalog.map { definition in
+        var entries = catalog.map { definition in
             let stored = earned[definition.id]
             let state: AchievementState
             if let stored {
@@ -76,6 +76,17 @@ public enum AchievementEngine {
                 state: state, isApproximate: stored != nil && approximate.contains(definition.id),
                 isNew: stored != nil && !seen.contains(definition.id), trophy: definition.trophy)
         }
+        // The retired trophy is only shown for people who already earned it, in its original shelf position.
+        let retiredID = "honest_baseline"
+        if let day = earned[retiredID], let index = entries.firstIndex(where: { $0.id == "second_draft" }) {
+            let isApproximate = approximate.contains(retiredID)
+            entries.insert(
+                AchievementShelfEntry(
+                    id: retiredID, tier: .full, name: "Honest Baseline", copy: "You timed your typing. Now the comparison is fair.",
+                    state: .earned(day: isApproximate ? nil : day), isApproximate: isApproximate, isNew: !seen.contains(retiredID)),
+                at: index)
+        }
+        return entries
     }
 
     /// The shelf's levels as one row per trophy, in the order each trophy first appears.
