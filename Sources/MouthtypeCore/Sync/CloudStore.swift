@@ -38,7 +38,8 @@ public protocol CloudStore: Sendable {
     /// An ID for the signed-in iCloud account.
     func account() async throws -> String
     func makeZone() async throws
-    func deleteZone() async throws
+    /// `account` is what `account()` returned. It never deletes another account's zone, whoever is signed in by then.
+    func deleteZone(of account: String) async throws
     /// Everything since `token`, or everything there is when it's nil. It throws rather than leave out an item it couldn't read.
     func changes(since token: Data?) async throws -> CloudPage
     /// One atomic request: every item goes in or none does. Returns them with their new tags.
@@ -69,7 +70,7 @@ public enum CloudError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noAccount: "Sign in to iCloud on this Mac to sync."
-        case .accountChanged: "This Mac is signed in to a different iCloud account, so sync stopped."
+        case .accountChanged: "This Mac is signed in to a different iCloud account. Turn sync off and on again to use this one."
         case .offline: "Mouthtype couldn't reach iCloud, so it will try again later."
         case .busy: "iCloud is busy, so Mouthtype will try again later."
         case .full: "Your iCloud storage is full, so Mouthtype couldn't save its changes there."

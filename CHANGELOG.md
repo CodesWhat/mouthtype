@@ -11,8 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- On Mac, a Scratchpad window to dictate or type into, opened from the menu. Its text isn't saved; takes you dictate go to History as usual.
-- On Mac, dictate with a foot pedal or macro key that sends F13 to F18 or F20, while Fn or your shortcut keeps working. Choose it under Settings > General > Pedal or key.
 - GitHub releases now include `.deb` and `.rpm` packages of the experimental Linux client, each with a SHA-256 checksum. They don't update themselves.
 
 ### Changed

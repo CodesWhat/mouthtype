@@ -165,8 +165,9 @@ actor FakeCloudServer {
         if isLost { throw CloudError.offline }
     }
 
-    func deleteZone(_ account: String) async throws {
+    func deleteZone(of account: String, signedIn: @Sendable () -> String) async throws {
         let isLost = try await arrive(.deleteZone)
+        guard account == signedIn() else { throw CloudError.other("Invalid Arguments") }
         if deletedByUser.contains(account) { throw CloudError.zoneDeletedByUser }
         guard zones.removeValue(forKey: account) != nil else { throw CloudError.zoneMissing }
         needsReset.remove(account)
@@ -235,7 +236,7 @@ struct FakeCloudStore: CloudStore {
 
     func account() async throws -> String { try await server.account(id) }
     func makeZone() async throws { try await server.makeZone(id) }
-    func deleteZone() async throws { try await server.deleteZone(id) }
+    func deleteZone(of account: String) async throws { try await server.deleteZone(of: account) { id } }
     func changes(since token: Data?) async throws -> CloudPage { try await server.changes(id, since: token) }
     func save(_ items: [CloudItem]) async throws -> [CloudItem] { try await server.save(id, items) }
 }

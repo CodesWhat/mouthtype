@@ -64,15 +64,6 @@ extension SettingsView {
             }
             if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.mouseTriggerNotice { ModalCardNote(text: notice) }
-            SettingsRow(.triggerKey) {
-                SettingsPopup(
-                    title: "Pedal or key",
-                    selection: Binding(get: { model.triggerKey.rawValue }, set: { if let key = TriggerKey(rawValue: $0) { model.setTriggerKey(key) } }),
-                    choices: TriggerKey.allCases.map { DesignChoice($0.displayName, $0.rawValue) }
-                )
-                .accessibilityIdentifier("settings-trigger-key")
-            }
-            if let error = model.triggerKeyError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 
@@ -110,7 +101,7 @@ extension SettingsView {
         }
     }
 
-    /// Settings modal, Mac: launch at login and updates.
+    /// Settings modal, Mac: launch at login, iCloud sync and updates.
     @ViewBuilder var generalMac: some View {
         SettingsSection(title: "Startup") {
             SettingsRow(.launchAtLogin) {
@@ -129,6 +120,7 @@ extension SettingsView {
                 .accessibilityIdentifier("settings-show-in-dock")
             }
         }
+        if let sync = actions.sync { SyncSettingsSection(sync: sync) }
         if let updater = actions.updater {
             SettingsSection(title: "Updates") {
                 SettingsRow(.autoUpdates) {

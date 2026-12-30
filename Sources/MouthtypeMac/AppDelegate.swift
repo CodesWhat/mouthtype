@@ -78,13 +78,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
     }
     var updateInstallHold: UpdateInstallHold {
-        UpdateInstallHold(
-            waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0,
-            scratchpad: scratchpad.holdsSomething)
+        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
     }
-    lazy var scratchpad = ScratchpadModel()
-    private lazy var scratchpadWindow = ScratchpadWindow(
-        model: scratchpad, shortcutName: { [weak self] in self?.diagnostics.shortcut?.displayName ?? "Fn" })
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
     private lazy var selectionCleanupModel: SelectionCleanupModel = remember(\.builtSelectionCleanupModel, makeSelectionCleanupModel())
@@ -186,8 +181,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
             onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
             onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
-            onTriggerKeyChanged: { [weak self] key in self?.hotkeyService?.switchTriggerKey(key) },
-            triggerKeyState: { [weak self] in self?.hotkeyService?.triggerKeyState ?? .off },
             onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
             isRecording: { [weak self] in self?.dictation?.phase == .recording },
             isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
@@ -224,7 +217,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 openKeyboardSettings: { NSWorkspace.shared.open(GlobeKeyCheck.settingsURL) },
                 editDictionary: { [weak self] in self?.editDictionary() },
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
-                chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
+                chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater, sync: syncSettings())))
     var settingsWindowBuilt = false
     private(set) var settingsModelBuilt = false
     var settingsStore: TranscriptStore?
@@ -253,6 +246,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             isFileQueueBusy: { [weak self] in self?.fileTranscriptionQueue.isBusy == true },
             librariesChanged: { [weak self] in self?.reloadSyncedLibraries($0) }))
     private var builtSyncOwner: SyncOwner?
+
+    /// Nil in a build without the iCloud entitlement, so Settings shows nothing about sync. Building it turns nothing on.
+    func syncSettings(isEntitled: Bool = CloudKitStore.isEntitled) -> SyncSettings? {
+        isEntitled ? SyncSettings(owner: syncOwner) : nil
+    }
 
     /// Not in a smoke, self-test or probe run.
     private func startSync() {
@@ -440,12 +438,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in
         self?.fileTranscriptionWindow.present()
         return FileTranscriptionPanels.quitAlert(losses).runModal() == .alertSecondButtonReturn
-    }
-    /// Asks about the Scratchpad, which a quit would lose. Shows it first, as the file question does its list.
-    lazy var confirmQuitWithScratchpad: @MainActor () -> Bool = { [weak self] in
-        guard let self else { return true }
-        scratchpadWindow.present()
-        return ScratchpadWindow.quitAlert(hasText: !scratchpad.isEmpty).runModal() == .alertSecondButtonReturn
     }
     /// Set while a quit question is up, so a second quit doesn't put another one on top of it.
     private var askingToQuit = false
@@ -723,8 +715,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             audioQuiet: audioQuiet, activity: ProcessRecordingActivity(), previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
             keyboardLanguage: { KeyboardLanguageMatcher().language() },
-            missingTranslationSources: missingTranslationSources,
-            scratchpad: scratchpad
+            missingTranslationSources: missingTranslationSources
         )
         self.pill = pill
         self.inserter = inserter
@@ -810,7 +801,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(
             section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
-        menuBar.add(section: ScratchpadMenuSection { [weak self] in self?.scratchpadWindow.present() }, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
@@ -859,8 +849,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.interceptHotkey = { [weak self, weak dictation] event in
             guard let self,
                 self.setupModel.interceptShortcut(
-                    event, recording: dictation?.phase == .recording,
-                    fromMouse: self.hotkeyService?.pressFromMouse == true || self.hotkeyService?.pressFromTriggerKey == true)
+                    event, recording: dictation?.phase == .recording, fromMouse: self.hotkeyService?.pressFromMouse == true)
             else { return false }
             // A lock taken here has no take to end it.
             if case let .locked(start, _) = event { self.hotkeyService?.releaseLock(startedAt: start) }
@@ -1037,8 +1026,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let mayQuit = Self.mayQuit(
             allowsTermination: appUpdater.allowsTermination,
             resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) },
-            resolveFiles: { signalShutdown || resolveFilesForQuit() },
-            resolveScratchpad: { signalShutdown || !scratchpad.holdsSomething || confirmQuitWithScratchpad() })
+            resolveFiles: { signalShutdown || resolveFilesForQuit() })
         askingToQuit = false
         guard mayQuit else {
             appUpdater.installWasDeferred()
@@ -1086,11 +1074,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
     }
 
-    static func mayQuit(
-        allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true },
-        resolveScratchpad: () -> Bool = { true }
-    ) -> Bool {
-        allowsTermination && resolveDraft() && resolveFiles() && resolveScratchpad()
+    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
+        allowsTermination && resolveDraft() && resolveFiles()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -1408,16 +1393,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? makeHotkeyService(
                 .init(
                     source: source, configuration: .init(recordingMode: RecordingModePreference.current()),
-                    mouseTrigger: MouseTriggerPreference.current(), triggerKey: TriggerKeyPreference.current()))
+                    mouseTrigger: MouseTriggerPreference.current()))
         service.onHealthChange = { [weak self] health in
             Log.hotkey.info("health \(health.statusText, privacy: .public)")
             self?.systemSection.update(hotkeyHealth: health)
             self?.diagnostics.hotkeyHealth = health
-        }
-        // iCloud sync builds the model with no window, and the window shows that same model later.
-        service.onTriggerKeyStateChange = { [weak self] in
-            guard let self, settingsModelBuilt else { return }
-            settingsModel.refreshTriggerKeyState()
         }
         service.onWatchdog = { [weak self] in self?.verifyRemap() }
         service.onAccessibilityLost = { [weak self] in _ = self?.accessibility.tick() }
