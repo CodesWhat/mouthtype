@@ -55,7 +55,6 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
 
     private func modal(_ defaults: UserDefaults, page: SettingsModalPage, name: String, configure: (SettingsModel) -> Void = { _ in }) throws {
         let model = SettingsModel(defaults: defaults)
-        model.setAdvancedOptions(true)
         model.modalPage = page
         configure(model)
         try both(name) { dark in

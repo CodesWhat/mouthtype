@@ -353,7 +353,6 @@ private struct SpeechStub: Transcriber {
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: TestDefaults.make("SettingsDefectTests"))
         model.openSettings()
-        model.setAdvancedOptions(true)
         model.selectModal(.advanced)
         return try SettingsRender.renderModal(model: model, actions: SettingsActions(), dark: false)
     }

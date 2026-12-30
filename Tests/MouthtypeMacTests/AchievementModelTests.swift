@@ -31,7 +31,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     private func refresh(_ model: AchievementModel, _ snapshot: StatsSnapshot, counter: CallCounter, revision: Int = 0) async {
-        await model.refresh(snapshot: snapshot, now: now, timeZone: zone, revision: revision) { _ in
+        await model.refresh(snapshot: snapshot, now: now, timeZone: zone, revision: revision) {
             counter.hit()
             return AchievementExtras(days: [.init(day: "2026-10-01", takes: 4, words: 1_200)])
         }
@@ -51,6 +51,49 @@ private final class CallCounter: @unchecked Sendable {
         #expect(AchievementStore(defaults: defaults).earned == stored)
         // Same take count, same counters: the second read is skipped.
         #expect(counter.count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func theRetiredTypingTrophyOnlyCountsIfAlreadyEarned(earned: Bool) async throws {
+        let defaults = isolated()
+        defaults.set(77, forKey: "typingBaselineWPM")
+        if earned {
+            defaults.set(["honest_baseline": "2026-09-19"], forKey: AchievementStore.earnedKey)
+            defaults.set(["honest_baseline"], forKey: AchievementStore.seenKey)
+        }
+        let model = AchievementModel(defaults: defaults)
+        await refresh(model, snapshot(), counter: CallCounter())
+        #expect(model.trophies.count == Set(AchievementCatalog.all.map(\.trophy)).count + (earned ? 1 : 0))
+        #expect(model.earnedCount == (earned ? 3 : 2))
+        let trophy = model.trophies.first { $0.id == "honest_baseline" }
+        if earned {
+            let level = try #require(trophy?.level)
+            #expect(level.state == .earned(day: "2026-09-19"))
+            #expect(!level.isNew)
+        } else {
+            #expect(trophy == nil)
+            #expect(AchievementStore(defaults: defaults).earned["honest_baseline"] == nil)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func enablingAfterHiddenMigrationCatchesUpSilently(alreadyBackfilled: Bool) async {
+        let defaults = isolated()
+        defaults.set(alreadyBackfilled, forKey: AchievementStore.backfilledKey)
+        defaults.set(true, forKey: "achievements.shelfHidden")
+        let counter = CallCounter()
+
+        let model = AchievementModel(defaults: defaults)
+        model.toasts.statsOpen = true
+        model.toasts.windowIsKey = true
+        #expect(!model.isEnabled)
+        await refresh(model, snapshot(), counter: counter)
+        #expect(model.entries.isEmpty && counter.count == 0)
+        model.setEnabled(true)
+        await refresh(model, snapshot(), counter: counter)
+        #expect(AchievementStore(defaults: defaults).seen == ["first_words", "four_figures"])
+        #expect(model.earnedCount == 2 && model.entries.filter(\.isNew).isEmpty)
+        #expect(model.toasts.current == nil && !model.toasts.hasQueued)
     }
 
     @Test func extrasAreReReadWhenTheTakeCountOrACounterChanges() async {
@@ -98,57 +141,6 @@ private final class CallCounter: @unchecked Sendable {
         #expect(model.entries.first { $0.id == "four_figures" }?.state == .earned(day: "2026-10-01"))
     }
 
-    @Test func expandingThenCollapsingClearsNewWithoutLeavingTheScreen() async {
-        let defaults = isolated()
-        let model = AchievementModel(defaults: defaults)
-        let counter = CallCounter()
-        await refresh(model, snapshot(words: 0, takes: 0), counter: counter)
-        await refresh(model, snapshot(), counter: counter)
-        model.setShelfHidden(true)
-        #expect(model.hasNew)
-        model.setShelfHidden(false)
-        #expect(!AchievementStore(defaults: defaults).seen.contains("four_figures"), "expanding alone shows nothing")
-        model.shelfShown()
-        // Seen once on screen, and the tiles still wear NEW while they are there.
-        #expect(AchievementStore(defaults: defaults).seen.contains("four_figures"))
-        #expect(model.hasNew)
-        model.setShelfHidden(true)
-        #expect(!model.hasNew)
-        model.shelfSeen()
-        #expect(!model.hasNew)
-    }
-
-    @Test func shelfShownOnAnExpandedShelfRecordsSeenAndAHiddenOneDoesNot() async {
-        let defaults = isolated()
-        let model = AchievementModel(defaults: defaults)
-        let counter = CallCounter()
-        await refresh(model, snapshot(words: 0, takes: 0), counter: counter)
-        await refresh(model, snapshot(), counter: counter)
-        model.setShelfHidden(true)
-        model.shelfShown()
-        #expect(!AchievementStore(defaults: defaults).seen.contains("four_figures"))
-        model.setShelfHidden(false)
-        model.shelfShown()
-        #expect(AchievementStore(defaults: defaults).seen.contains("four_figures") && model.hasNew)
-    }
-
-    @Test func newStaysOnACollapsedShelfUntilSeenExpanded() async {
-        let defaults = isolated()
-        let model = AchievementModel(defaults: defaults)
-        let counter = CallCounter()
-        await refresh(model, snapshot(words: 0, takes: 0), counter: counter)
-        await refresh(model, snapshot(), counter: counter)
-        #expect(model.hasNew)
-        model.setShelfHidden(true)
-        model.shelfSeen()
-        #expect(model.hasNew)
-        #expect(!AchievementStore(defaults: defaults).seen.contains("four_figures"))
-        model.setShelfHidden(false)
-        model.shelfSeen()
-        #expect(!model.hasNew)
-        #expect(AchievementStore(defaults: defaults).seen.contains("four_figures"))
-    }
-
     @Test func switchedOffMeansNoWorkAndNoShelf() async {
         let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
@@ -173,14 +165,6 @@ private final class CallCounter: @unchecked Sendable {
         let counter = CallCounter()
         await refresh(model, snapshot(), counter: counter)
         #expect(!model.isEnabled && counter.count == 0 && model.entries.isEmpty)
-    }
-
-    @Test func theHideChoicePersists() {
-        let defaults = isolated()
-        let model = AchievementModel(defaults: defaults)
-        #expect(!model.isShelfHidden)
-        model.setShelfHidden(true)
-        #expect(AchievementModel(defaults: defaults).isShelfHidden)
     }
 
     @Test func earnsAfterTheBackfillAreNewUntilTheShelfLeavesTheScreen() async {
@@ -241,7 +225,8 @@ private final class CallCounter: @unchecked Sendable {
         let metal = try #require(TrophyIcons.tiers["gold"]).keys
         for tier in AchievementTier.allCases where tier != .full { #expect(Set(TrophyIcons.tiers[tier.rawValue]!.keys) == Set(metal)) }
         for (name, icon) in TrophyIcons.icons {
-            var grids: [([String], Set<Character>)] = [(icon.full, Set(icon.palette.keys)), (icon.locked, ["f", "d"])]
+            var grids: [([String], Set<Character>)] = [(icon.full, Set(icon.palette.keys))]
+            if !icon.locked.isEmpty { grids.append((icon.locked, ["f", "d"])) }
             if let rows = icon.metal { grids.append((rows, Set(metal))) }
             for (rows, colors) in grids {
                 #expect(rows.count == 24 && rows.allSatisfy { $0.count == 24 }, "\(name)")
@@ -254,7 +239,7 @@ private final class CallCounter: @unchecked Sendable {
         for definition in AchievementCatalog.all {
             let icon = try #require(AchievementSprites.icon(for: definition.id), "\(definition.id)")
             let levels = AchievementCatalog.all.filter { $0.trophy == definition.trophy }.count
-            #expect((icon.metal != nil) == (levels > 1), "\(definition.id)")
+            #expect((icon.metal != nil) == (levels > 1) && !icon.locked.isEmpty, "\(definition.id)")
         }
         #expect(AchievementSprites.icon(for: AchievementSprites.hiddenID) != nil)
         #expect(Set(AchievementSprites.iconKeys.values) == Set(TrophyIcons.icons.keys))

@@ -38,11 +38,11 @@ private struct LongPage: View {
         for words in [0, 20_000] {
             snapshot.report.wordsAllTime = words
             snapshot.report.dictationCount = words == 0 ? 0 : 5
-            await model.refresh(snapshot: snapshot, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) { _ in
+            await model.refresh(snapshot: snapshot, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) {
                 AchievementExtras()
             }
         }
-        #expect(model.hasNew && !isSeen)
+        #expect(!model.entries.filter(\.isNew).isEmpty && !isSeen)
         return model
     }
 
@@ -80,12 +80,12 @@ private struct LongPage: View {
         let model = await model()
         let (view, window) = try await host(LongPage(page: Page(), model: model))
         defer { withExtendedLifetime(window) {} }
-        #expect(!isSeen && model.hasNew)
+        #expect(!isSeen && !model.entries.filter(\.isNew).isEmpty)
         try await scroll(view, toBottom: true)
         #expect(isSeen)
-        #expect(model.hasNew, "the tags stay while it is on screen")
+        #expect(!model.entries.filter(\.isNew).isEmpty, "the tags stay while it is on screen")
         try await scroll(view, toBottom: false)
-        #expect(!model.hasNew)
+        #expect(model.entries.filter(\.isNew).isEmpty)
     }
 
     @Test func leavingWithoutScrollingKeepsThemNew() async throws {
@@ -95,7 +95,7 @@ private struct LongPage: View {
         defer { withExtendedLifetime(window) {} }
         page.isOnStats = false
         try await settle(view)
-        #expect(!isSeen && model.hasNew)
+        #expect(!isSeen && !model.entries.filter(\.isNew).isEmpty)
     }
 
     @Test func leavingAfterSeeingClearsThem() async throws {
@@ -106,20 +106,7 @@ private struct LongPage: View {
         try await scroll(view, toBottom: true)
         page.isOnStats = false
         try await settle(view)
-        #expect(isSeen && !model.hasNew)
-    }
-
-    /// The recent column's Show, and a synced or imported setting, both come to this.
-    @Test func showingTheShelfFromTheTopWaitsUntilItIsScrolledTo() async throws {
-        let model = await model()
-        model.setShelfHidden(true)
-        let (view, window) = try await host(LongPage(page: Page(), model: model))
-        defer { withExtendedLifetime(window) {} }
-        model.setShelfHidden(false)
-        try await settle(view)
-        #expect(!isSeen && model.hasNew)
-        try await scroll(view, toBottom: true)
-        #expect(isSeen)
+        #expect(isSeen && model.entries.filter(\.isNew).isEmpty)
     }
 
     @Test func aShelfOutsideAScrollViewIsSeen() async throws {
@@ -127,6 +114,6 @@ private struct LongPage: View {
         let (view, window) = try await host(AchievementShelfCard(model: model, today: "2026-10-18"))
         defer { withExtendedLifetime(window) {} }
         _ = view
-        #expect(isSeen && model.hasNew)
+        #expect(isSeen && !model.entries.filter(\.isNew).isEmpty)
     }
 }

@@ -27,7 +27,6 @@
 | Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn Achievements off in Settings > Mac if the toast gets in the way. |
 | Support links | The menu bar and About panel links were checked in tests, not opened in a live default browser. | They should open GitHub Sponsors and the Donate page in your default browser. |
 | Edit Selection by Voice | Automated tests cover the flow, but it was not run on a device after its final review fixes. | Check the preview before you accept. Nothing changes until you do. |
-| Typing calibration | Scoring is covered by tests, and the Stats card has not been used with VoiceOver. | Your measured speed only affects the time-saved figure. |
 | Speech recognition engine | FluidAudio 0.18.8 was compared with the earlier version on synthetic speech only. | Real recordings, especially long takes, can produce different results. |
 | VoiceOver | Acceptance testing is deferred, including for the redrawn windows. | Controls have accessibility identifiers and render correctly offscreen, but that doesn't show they work with VoiceOver. |
 | Update installation | Other macOS versions and fresh installs aren't verified. | Signed update checks are tested. An update from one release to the next was observed installing and relaunching on one Mac. |
@@ -58,6 +57,15 @@
 - No text color is pasted, so some dark text fields may show the pasted text in black. A field reports the color it's showing, not whether that changes with light and dark mode, and a fixed copy can turn unreadable. Taking the app off the list stops it.
 - A paste with a numbered list isn't watched by Learn from my corrections, because an app that draws the list itself doesn't keep the numbers as text.
 - An editor that turns a formatted paste back into Markdown, or rewrites it in some other way, can't be confirmed, so Send after inserting and the spoken send phrase don't send there.
+
+## iCloud sync
+
+These apply to a build that has [iCloud sync](SETTINGS.md#icloud-sync).
+
+- Changes aren't pushed to your other Macs. Each one picks them up the next time it syncs.
+- A deleted item leaves an encrypted marker in iCloud, which still holds its name, such as the heard form or website, until you use **Delete from iCloud…**.
+- Transforms from two Macs can end up with the same name, or more than 20 of them.
+- The order of the apps and sites in a Style context isn't synced.
 
 ## Secure Input
 
