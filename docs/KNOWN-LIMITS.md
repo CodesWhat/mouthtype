@@ -63,7 +63,6 @@
 
 These apply to a build that has [iCloud sync](SETTINGS.md#icloud-sync).
 
-- It hasn't been tried against real iCloud. The tests use a stand-in.
 - Changes aren't pushed to your other Macs. Each one picks them up the next time it syncs.
 - A deleted item leaves an encrypted marker in iCloud, which still holds its name, such as the heard form or website, until you use **Delete from iCloud…**.
 - Transforms from two Macs can end up with the same name, or more than 20 of them.

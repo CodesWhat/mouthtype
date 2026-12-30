@@ -229,11 +229,11 @@ The choice applies as soon as you change it. A missing value means While a windo
 | App and website rules, and each context's tone, cleanup level, apps and sites | Stats and earned trophies |
 | Your shortcuts and mouse button, recording behavior, dictation language and Auto-detect list, and Match keyboard | Dismissed suggestions and downloaded models |
 | Cleanup settings and default tone, instructions for every app, Switch tone by voice and the translate target | The automation switch, Run a script and Include the text |
-| The send shortcut, Send after inserting apps, Say a phrase at the end to send and its phrases, Type instead of paste apps, Paste with formatting apps and split-paste terminals | Audio and history retention, Pause history and Remap Fn |
-| Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers | Microphone choice and priority |
+| Type instead of paste apps, Paste with formatting apps and split-paste terminals | The send shortcut, Send after inserting apps, and Say a phrase at the end to send and its phrases |
+| Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers | Microphone choice and priority, audio and history retention, Pause history and Remap Fn |
 | Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader, Advanced options and the two achievement switches | Permissions, setup, the choice to go without Accessibility, your typing speed, the hidden sidebar, Launch at login, update checks and the sync switch itself |
 
-A list of apps that send or type for you syncs too, so check it on each Mac.
+Automatic sending stays on each Mac, so turning sync on never makes another Mac press Return by itself.
 
 #### Turn it on
 
