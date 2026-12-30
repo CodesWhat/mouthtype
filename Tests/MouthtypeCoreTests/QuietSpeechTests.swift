@@ -128,6 +128,17 @@ import Testing
         #expect(Self.isQuietSpeech(Self.add(Self.tone(0.01, rms: 0.1), to: audio, at: 3_200)))
     }
 
+    @Test func aShortLoudSoundDoesNotTrimAwaySpeechTheQuietGuardCounts() throws {
+        let before = Self.silence(0.5) + Self.tone(0.05, rms: 0.12, frequency: 200) + Self.silence(1)
+        let audio = before + Self.bursts(3)
+        try #require(Self.isQuietSpeech(audio))
+        let range = try #require(SilenceTrimmer.voicedRange(audio))
+        #expect(range.lowerBound < before.count && range.upperBound == audio.count)
+
+        let noiseOnly = before + Self.silence(0.6)
+        #expect(SilenceTrimmer.voicedRange(noiseOnly)?.upperBound == 14_400)
+    }
+
     /// Three runs of 50 ms are exactly the guard's 150 ms.
     @Test func justEnoughSoftSpeechPasses() {
         #expect(Self.isQuietSpeech(Self.silence(0.5) + Self.bursts(3, length: 0.05)))
