@@ -1167,15 +1167,4 @@ private let sendNames: Set<String> = ["send.shortcut", "send.apps", "send.byVoic
         try await a.sync()
         #expect(isSaved.withLock { $0 })
     }
-
-    @Test func showingTheShelfFromAnotherMacMarksNothingSeen() async throws {
-        let a = try mac("a"), b = try mac("b")
-        a.model.stats.achievements.setShelfHidden(true)
-        try await syncAll(a, b)
-        b.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
-        a.model.stats.achievements.setShelfHidden(false)
-        try await syncAll(a, b)
-        let store = AchievementStore(defaults: b.defaults)
-        #expect(!store.isShelfHidden && store.seen.isEmpty)
-    }
 }

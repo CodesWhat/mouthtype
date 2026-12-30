@@ -4,8 +4,8 @@ import GRDB
 extension TranscriptStore {
     /// The small facts the achievements need beyond the stats snapshot. Only counts, days and timings are read, never text, and
     /// takes from secure fields are left out of every figure. Runs on the caller's thread; the model calls it off the main thread.
-    public func achievementExtras(calibrated: Bool) throws -> AchievementExtras {
-        try pool.read { db in try Self.fetchAchievementExtras(db, calibrated: calibrated) }
+    public func achievementExtras() throws -> AchievementExtras {
+        try pool.read { db in try Self.fetchAchievementExtras(db) }
     }
 
     static let achievementDuration = "COALESCE(voiced_ms, audio_ms)"
@@ -42,10 +42,10 @@ extension TranscriptStore {
                 """)
     }
 
-    static func fetchAchievementExtras(_ db: Database, calibrated: Bool) throws -> AchievementExtras {
+    static func fetchAchievementExtras(_ db: Database) throws -> AchievementExtras {
         let duration = achievementDuration
         let base = achievementBase
-        var extras = AchievementExtras(calibrated: calibrated)
+        var extras = AchievementExtras()
 
         extras.days = try Row.fetchAll(
             db,

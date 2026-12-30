@@ -39,51 +39,18 @@ import Testing
         snapshot.report.wordsAllTime = 20_000
         snapshot.report.dictationCount += 1
         let fixed = snapshot
-        await stats.achievements.refresh(snapshot: fixed, now: Date(), timeZone: .current) { _ in AchievementExtras() }
-        #expect(stats.achievements.hasNew)
+        await stats.achievements.refresh(snapshot: fixed, now: Date(), timeZone: .current) { AchievementExtras() }
+        #expect(!stats.achievements.entries.filter(\.isNew).isEmpty)
         stats.achievements.shelfShown()
         stats.follow(.stats)  // the window becomes key again
         try await Task.sleep(for: .milliseconds(400))
-        #expect(stats.achievements.hasNew, "the NEW tags stay")
+        #expect(!stats.achievements.entries.filter(\.isNew).isEmpty, "the NEW tags stay")
     }
 
     @Test func theEmptyListDoesNotSayHowTheShortcutWorks() async throws {
         let empty = HomeLogModel(store: try TranscriptStore(url: TestScratch.folder("review-empty").appendingPathComponent("a.sqlite")), observing: false)
         await empty.loadText()
         #expect(empty.emptyMessage == "No takes yet. Use your shortcut and talk, and they land here.")
-    }
-
-    @Test func anOpenTypingTestSurvivesHistoryComingAndGoing() async throws {
-        FontRegistry.registerBundledFonts()
-        let (store, _) = try store("review-typing")
-        let stats = StatsModel(store: store, observing: false, defaults: TestDefaults.make("ReviewTyping"))
-        let real = stats.fetch
-        let none = StatsSnapshot.make(samples: [], now: Date(), timeZone: .current)
-        stats.fetch = { _, _, _ in none }
-        await stats.load()
-        let (view, window) = SettingsRender.host(
-            ScrollView { StatsHostPage(model: stats) }, dark: false, size: NSSize(width: 800, height: 900))
-        defer { withExtendedLifetime(window) {} }
-        func settle() async throws {
-            try await Task.sleep(for: .milliseconds(200))
-            view.layoutSubtreeIfNeeded()
-        }
-        try await settle()
-        stats.calibration.open()
-        try await settle()
-        #expect(stats.calibration.isOpen)
-        stats.fetch = real
-        await stats.load()  // history appears
-        try await settle()
-        #expect(stats.snapshot?.hasHistory == true && stats.calibration.isOpen, "history appearing")
-        stats.fetch = { _, _, _ in none }
-        await stats.load()  // cleared
-        try await settle()
-        #expect(stats.calibration.isOpen, "history cleared")
-        stats.fetch = { _, _, _ in throw CocoaError(.fileReadUnknown) }
-        await stats.load()
-        try await settle()
-        #expect(stats.error != nil && stats.calibration.isOpen, "a failed read")
     }
 
     @Test func playingDoesNotShortenARowWithALongAppName() throws {

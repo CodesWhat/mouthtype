@@ -67,6 +67,27 @@ import MouthtypeCore
         #expect(try AppCleanupStyles.load(defaults).resolve(bundleID: "com.apple.Terminal", fallback: model.cleanup.style) == StylePreset.casual.options)
     }
 
+    @Test(arguments: [false, true])
+    func aSavedCustomToneKeepsItsTextUntilAPresetIsPicked(excited: Bool) throws {
+        let defaults = TestDefaults.make("SavedCustomTone")
+        let saved = StyleOptions(capitalisation: .lowercase, endingPunctuation: .keep, excited: excited)
+        var cleanup = CleanupSettings()
+        cleanup.style = saved
+        cleanup.save(to: defaults)
+
+        let model = SettingsModel(defaults: defaults)
+        #expect(model.cleanup.style == saved && model.cleanup.style.preset == nil)
+        model.setFillers(false)
+        #expect(CleanupSettings.load(defaults).style == saved)
+        let text = "What the hell happened."
+        let result = TextPipeline().run(TextPipelineInput(text: text, options: model.cleanup.pipelineOptions))
+        #expect(result.text == (excited ? "what the hell happened!" : "what the hell happened."))
+
+        model.setContextTone(.other, .formal)
+        #expect(CleanupSettings.load(defaults).style == .formal)
+        #expect(TextPipeline().run(TextPipelineInput(text: text, options: model.cleanup.pipelineOptions)).text == "What happened.")
+    }
+
     @Test func addingAndRemovingMembersPersists() throws {
         let (model, defaults) = try makeModel(rules: false)
         model.addContextSite(.email, domain: "fastmail.com")
@@ -97,7 +118,7 @@ import MouthtypeCore
         let advanced = try ["SettingsAdvancedPage", "SettingsSearch"]
             .map { try String(contentsOf: settings.appendingPathComponent("\($0).swift"), encoding: .utf8) }.joined()
         for title in [
-            "Remove fillers", "Spoken commands and lists", "Format numbers", "Lowercase sentence starts", "Drop the final period",
+            "Remove fillers", "Spoken commands and lists", "Format numbers",
             "Learn from my corrections", "Edit dictionary file…",
         ] {
             #expect(advanced.contains("\"\(title)\""), "missing \(title)")

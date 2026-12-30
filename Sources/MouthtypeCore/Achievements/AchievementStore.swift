@@ -4,7 +4,7 @@ import Foundation
 /// removed, so a cleared history or a clock change cannot revoke a trophy.
 public struct AchievementStore {
     public static let enabledKey = "achievements.enabled"
-    public static let shelfHiddenKey = "achievements.shelfHidden"
+    public static let legacyShelfHiddenKey = "achievements.shelfHidden"
     public static let earnedKey = "achievements.earned"
     public static let approximateKey = "achievements.approximate"
     public static let seenKey = "achievements.seen"
@@ -32,7 +32,13 @@ public struct AchievementStore {
 
     public let defaults: UserDefaults
 
-    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if defaults.object(forKey: Self.legacyShelfHiddenKey) != nil {
+            if defaults.bool(forKey: Self.legacyShelfHiddenKey) { setEnabled(false) }
+            defaults.removeObject(forKey: Self.legacyShelfHiddenKey)
+        }
+    }
 
     /// Default on. Off turns the shelf off and the engine does no work.
     public var isEnabled: Bool { defaults.object(forKey: Self.enabledKey) as? Bool ?? true }
@@ -42,9 +48,6 @@ public struct AchievementStore {
         if value && !isEnabled { defaults.set(true, forKey: Self.catchUpKey) }
         defaults.set(value, forKey: Self.enabledKey)
     }
-
-    public var isShelfHidden: Bool { defaults.bool(forKey: Self.shelfHiddenKey) }
-    public func setShelfHidden(_ value: Bool) { defaults.set(value, forKey: Self.shelfHiddenKey) }
 
     /// Trophy id to the local day it was earned (`YYYY-MM-DD`).
     public var earned: [String: String] { defaults.dictionary(forKey: Self.earnedKey) as? [String: String] ?? [:] }
@@ -144,7 +147,7 @@ public struct AchievementStore {
             defaults.set(true, forKey: Self.backfilledKey)
             // One summary toast, the first time Stats is open after the upgrade. It counts trophies, not levels.
             let found = Set(catalog.filter { added.contains($0.id) }.map(\.trophy)).count
-            if found > 0 { defaults.set(found, forKey: Self.backfillSummaryKey) }
+            if found > 0, !catchUp { defaults.set(found, forKey: Self.backfillSummaryKey) }
         }
         return added
     }

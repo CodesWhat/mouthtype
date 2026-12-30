@@ -82,7 +82,7 @@ import Testing
         #expect(!fixture.status("triple_speed").isEarned)
         fixture.averageWPM = 120
         #expect(fixture.status("triple_speed").isEarned)
-        // A calibrated 60 WPM typist needs 180.
+        // A 60 WPM typist needs 180.
         fixture.typingWPM = 60
         #expect(!fixture.status("triple_speed").isEarned)
         fixture.averageWPM = 180
@@ -91,12 +91,10 @@ import Testing
         #expect(!fixture.status("triple_speed").isEarned)
     }
 
-    @Test func flagsAndHiddenDaysEarnOnlyWhenSet() {
+    @Test func aNightOwlEarnsOnlyWhenItsDayIsKnown() {
         var fixture = Fixture()
-        #expect(!fixture.status("honest_baseline").isEarned && fixture.status("night_owl").state == .hidden)
-        fixture.extras.calibrated = true
+        #expect(fixture.status("night_owl").state == .hidden)
         fixture.extras.nightOwlDay = "2026-10-09"
-        #expect(fixture.status("honest_baseline").isEarned)
         #expect(fixture.status("night_owl").state == .earned(day: "2026-10-09"))
     }
 
@@ -212,18 +210,18 @@ import Testing
         let store = AchievementStore(defaults: defaults)
         let statuses = [
             AchievementStatus(id: "first_words", state: .earned(day: "2026-09-19")),
-            AchievementStatus(id: "honest_baseline", state: .earned(day: nil)),
+            AchievementStatus(id: "triple_speed", state: .earned(day: nil)),
             AchievementStatus(id: "month", state: .locked(AchievementProgress(current: 3, target: 30, line: "3 of 30 days"))),
         ]
         let added = store.apply(statuses, today: "2026-11-02")
-        #expect(Set(added) == ["first_words", "honest_baseline"])
-        #expect(store.earned == ["first_words": "2026-09-19", "honest_baseline": "2026-11-02"])
-        #expect(store.approximate == ["honest_baseline"])
-        #expect(store.seen == ["first_words", "honest_baseline"])
+        #expect(Set(added) == ["first_words", "triple_speed"])
+        #expect(store.earned == ["first_words": "2026-09-19", "triple_speed": "2026-11-02"])
+        #expect(store.approximate == ["triple_speed"])
+        #expect(store.seen == ["first_words", "triple_speed"])
         #expect(store.isBackfilled)
         let shelf = AchievementEngine.shelf(statuses, store: store)
         #expect(shelf.filter(\.isNew).isEmpty)
-        #expect(shelf.first { $0.id == "honest_baseline" }?.isApproximate == true)
+        #expect(shelf.first { $0.id == "triple_speed" }?.isApproximate == true)
     }
 
     @Test func runningTwiceEarnsNothingNew() {
@@ -282,12 +280,27 @@ import Testing
         #expect(shelf.first { $0.id == "first_words" }?.state == .earned(day: "2026-09-19"))
     }
 
-    @Test func theSwitchAndTheHiddenShelfPersistAndDefaultOn() {
+    @Test(arguments: [("hidden", true as Bool?, true as Bool?), ("shown", true, false), ("off", false, false), ("off and hidden", false, true), ("fresh", nil, nil)])
+    func hiddenTrophiesMigrateOnce(testCase: (String, Bool?, Bool?)) {
+        let (_, enabled, hidden) = testCase
         let defaults = isolatedDefaults()
+        let oldKey = "achievements.shelfHidden"
+        let earned = ["first_words": "2026-09-19"]
+        let counterDays = ["voiceEdits:1": "2026-10-01"]
+        defaults.set(enabled, forKey: AchievementStore.enabledKey)
+        defaults.set(hidden, forKey: oldKey)
+        defaults.set(earned, forKey: AchievementStore.earnedKey)
+        defaults.set(["first_words"], forKey: AchievementStore.seenKey)
+        defaults.set(1, forKey: AchievementStore.Counter.voiceEdits.key)
+        defaults.set(counterDays, forKey: AchievementStore.counterDaysKey)
+
         let store = AchievementStore(defaults: defaults)
-        #expect(store.isEnabled && !store.isShelfHidden)
-        store.setEnabled(false)
-        store.setShelfHidden(true)
-        #expect(!AchievementStore(defaults: defaults).isEnabled && AchievementStore(defaults: defaults).isShelfHidden)
+        #expect(store.isEnabled == ((enabled ?? true) && hidden != true))
+        #expect(defaults.object(forKey: oldKey) == nil)
+        #expect(store.earned == earned)
+        #expect(store.seen == ["first_words"])
+        #expect(store.count(.voiceEdits) == 1 && store.counterDays == counterDays)
+        store.setEnabled(true)
+        #expect(AchievementStore(defaults: defaults).isEnabled)
     }
 }

@@ -10,12 +10,12 @@ enum SettingID: Hashable {
     case savedSpellings, phraseReplacements, speed, setup, status
     case pauseHistory, keepText, keepAudio, audioSize, importHistory, importedHistory, clearHistory
     case boostWords, learnCorrections, editorNames, screenNames
-    case fillers, spokenCommands, slashCommands, spokenEmoji, numbers, lowercaseStarts, finalStop
+    case fillers, spokenCommands, slashCommands, spokenEmoji, numbers
     case splitPastes
     case terminal(String)
     case sendShortcut, sendApps, spokenSend, spokenPhrases, typedApps, formattedApps
     case dictionaryFile, remapFn, runScript, includeText, exportSettings, importSettings
-    case advancedOptions, easyReader
+    case easyReader
 
     /// Page order, which is also the order search results come in.
     static var all: [SettingID] {
@@ -27,11 +27,11 @@ enum SettingID: Hashable {
             .globeKey, .savedSpellings, .phraseReplacements, .speed, .setup, .status,
             .pauseHistory, .keepText, .keepAudio, .audioSize, .importHistory, .importedHistory, .clearHistory,
             .boostWords, .learnCorrections, .editorNames, .screenNames,
-            .fillers, .spokenCommands, .slashCommands, .spokenEmoji, .numbers, .lowercaseStarts, .finalStop, .splitPastes,
+            .fillers, .spokenCommands, .slashCommands, .spokenEmoji, .numbers, .splitPastes,
         ]
         let tail: [SettingID] = [
             .sendShortcut, .sendApps, .spokenSend, .spokenPhrases, .typedApps, .formattedApps,
-            .dictionaryFile, .remapFn, .runScript, .includeText, .exportSettings, .importSettings, .advancedOptions, .easyReader,
+            .dictionaryFile, .remapFn, .runScript, .includeText, .exportSettings, .importSettings, .easyReader,
         ]
         return head + PasteSettings.supportedTerminals.map { .terminal($0.bundleID) } + tail
     }
@@ -124,6 +124,7 @@ struct SettingsCatalog {
         let diagnostics = actions.diagnostics
         let tone = "Tone details"
         let needsBoost = "Requires Boost saved words."
+        let priorityListActive = model.microphone.choice == .priorityList && model.microphone.priority != nil
         switch id {
         case .shortcut:
             return make(
@@ -168,12 +169,11 @@ struct SettingsCatalog {
         case .microphonePriority:
             return make(
                 .microphone, "", "Microphone priority list", "Rank your inputs. The first one that\u{2019}s connected wins the take.",
-                keywords: "Add microphone " + SettingsFootnote.priority)
+                keywords: "Add microphone " + SettingsFootnote.priority, anchor: priorityListActive ? nil : .microphone)
         case .priorityFallback:
-            let listed = model.microphone.choice == .priorityList && model.microphone.priority != nil
             return make(
                 .microphone, "", "Use System Default if no listed microphone is available", keywords: "priority fallback",
-                anchor: listed ? nil : .microphonePriority)
+                anchor: priorityListActive ? nil : .microphone)
         case .launchAtLogin:
             return make(
                 .mac, "Startup", "Launch at login",
@@ -240,7 +240,7 @@ struct SettingsCatalog {
             }
             return make(
                 .health, "Dictation input", "Globe key",
-                (globe.menuText.map { $0 + "." } ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced options, hides the emoji picker instead.",
+                (globe.menuText.map { $0 + "." } ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced, hides the emoji picker instead.",
                 keywords: "Keyboard Settings Fn emoji")
         case .savedSpellings:
             guard let error = diagnostics?.dictionaryError else { return nil }
@@ -316,8 +316,6 @@ struct SettingsCatalog {
         case .spokenEmoji:
             return make(.advanced, tone, "Say an emoji by name", "English only. \u{201C}thumbs up emoji\u{201D} types \u{1F44D}.")
         case .numbers: return make(.advanced, tone, "Format numbers")
-        case .lowercaseStarts: return make(.advanced, tone, "Lowercase sentence starts", "Shows as a Custom tone on the Style page.")
-        case .finalStop: return make(.advanced, tone, "Drop the final period", "Shows as a Custom tone on the Style page.", keywords: "full stop")
         case .splitPastes:
             return make(
                 .advanced, "Delivery", "Split long pastes in these terminals",
@@ -374,8 +372,6 @@ struct SettingsCatalog {
                 model.transfer.exportMessage ?? "Settings, spellings and phrases. History and audio stay here.", keywords: "backup")
         case .importSettings:
             return make(.advanced, "Files and automation", "Import settings file", "From another Mac or a backup.", keywords: "restore")
-        case .advancedOptions:
-            return make(nil, "", "Advanced options", "Shows the Advanced page.")
         case .easyReader:
             return make(nil, "", "Easy Reader", "Use larger text, stronger contrast and more space in Settings.")
         }

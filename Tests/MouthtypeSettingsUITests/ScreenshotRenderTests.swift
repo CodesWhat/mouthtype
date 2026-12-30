@@ -188,12 +188,13 @@ struct ScreenshotRenderTests {
         extras.thirdAppDay = "2026-09-30"
         extras.nightOwlDay = "2026-10-16"
         let found = extras
-        await stats.achievements.refresh(snapshot: fixed, now: instant, timeZone: zone) { _ in found }
+        await stats.achievements.refresh(snapshot: fixed, now: instant, timeZone: zone) { found }
         let earned = stats.achievements.entries.compactMap { entry in
             if case .earned(let day) = entry.state { day } else { nil }
         }
         try #require(!earned.isEmpty && earned.allSatisfy { $0 >= "2026-09" && $0 <= "2026-10-18" }, "a trophy has another date: \(earned)")
-        try #require(!stats.achievements.hasNew, "a trophy would be tagged New")
+        let hasNewTrophy = stats.achievements.entries.contains(where: \.isNew)
+        try #require(!hasNewTrophy, "a trophy would be tagged New")
         return stats
     }
 
