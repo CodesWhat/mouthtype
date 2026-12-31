@@ -11,7 +11,7 @@ Natural speech in, clean text out.
 </div>
 
 <p align="center">
-  <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/version-0.14.0-2ea44f" alt="Version 0.14.0"></a>
+  <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/version-0.15.0-2ea44f" alt="Version 0.15.0"></a>
   <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 26 or later"></a>
   <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/Apple_Silicon-arm64-000000?logo=apple&amp;logoColor=white" alt="Apple Silicon"></a>
   <a href="https://github.com/CodesWhat/mouthtype/releases"><img src="https://img.shields.io/github/v/release/CodesWhat/mouthtype" alt="Latest release"></a>
@@ -65,9 +65,9 @@ Natural speech in, clean text out.
 | Saved audio and retention | [docs.mouthtype.app/privacy-and-data/saved-audio](https://docs.mouthtype.app/privacy-and-data/saved-audio/) |
 | Automation (`mouthtype://` and the command-line script) | [docs.mouthtype.app/automation/url-scheme-and-cli](https://docs.mouthtype.app/automation/url-scheme-and-cli/) |
 | Troubleshooting | [docs.mouthtype.app/troubleshooting](https://docs.mouthtype.app/troubleshooting/) |
-| Known limits for 0.14.0 | [docs.mouthtype.app/reference/known-limits](https://docs.mouthtype.app/reference/known-limits/) |
+| Known limits for 0.15.0 | [docs.mouthtype.app/reference/known-limits](https://docs.mouthtype.app/reference/known-limits/) |
 | Release notes | [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt) |
-| Roadmap | [Release history and next release](#roadmap) |
+| Roadmap | [Release history](#roadmap) |
 | Changelog | [`CHANGELOG.md`](CHANGELOG.md) |
 | Contributing | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Code of conduct | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) |
@@ -85,7 +85,7 @@ Natural speech in, clean text out.
 
 Mouthtype runs speech recognition and cleanup on your Mac. It puts the result in the text field you're already using, with local history and recovery when delivery fails. No account or transcription subscription is required.
 
-The Mac app is at 0.14.0, a stable release. It supports **Apple Silicon and macOS 26 or later**. The signed app and corresponding release source are at [mouthtype.app/download](https://mouthtype.app/download) and [mouthtype.app/source](https://mouthtype.app/source).
+The Mac app is at 0.15.0, a stable release. It supports **Apple Silicon and macOS 26 or later**. The signed app and corresponding release source are at [mouthtype.app/download](https://mouthtype.app/download) and [mouthtype.app/source](https://mouthtype.app/source).
 
 1. Download the signed, notarized DMG from [mouthtype.app/download](https://mouthtype.app/download).
 2. Open the DMG, drag Mouthtype to Applications and open it.
@@ -164,7 +164,7 @@ See [the usage reference](https://docs.mouthtype.app/reference/usage-overview/) 
 
 <h2 align="center" id="privacy-and-permissions">Privacy and permissions</h2>
 
-Audio, transcripts, settings, spellings and phrases are stored on this Mac. In a build with [iCloud sync](docs/SETTINGS.md#icloud-sync), turning it on also copies your spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio and history don't sync. A script you choose or an MCP client you connect can receive your transcripts and may send them elsewhere. The default data directory is `~/Library/Application Support/Mouthtype/`. Text history is retained forever unless you set **Keep text for** in Settings → Advanced. Completed audio defaults to 90 days and 2 GB; recovery audio is kept 30 days, then follows the same age and size limit. The local database and recordings aren't encrypted by Mouthtype, so protect the Mac and its backups accordingly.
+Audio, transcripts, settings, spellings and phrases are stored on this Mac. Turning on [iCloud sync](docs/SETTINGS.md#icloud-sync) also copies your spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio and history don't sync. A script you choose or an MCP client you connect can receive your transcripts and may send them elsewhere. The default data directory is `~/Library/Application Support/Mouthtype/`. Text history is retained forever unless you set **Keep text for** in Settings → Advanced. Completed audio defaults to 90 days and 2 GB; recovery audio is kept 30 days, then follows the same age and size limit. The local database and recordings aren't encrypted by Mouthtype, so protect the Mac and its backups accordingly.
 
 Microphone access records a take. Accessibility access handles the Fn key and other keys macOS can't hold for an app, examines the destination and inserts text. Without Accessibility, Mouthtype normally copies your dictation for you to paste with ⌘V. It can't identify password fields in this mode, so don't dictate passwords. Cleanup can read a small amount of nearby text for formatting and spelling hints, excluding secure fields. Phrase rules can explicitly insert the clipboard's text. These are powerful permissions; grant them only to a build you trust.
 
@@ -211,7 +211,7 @@ Model downloads, translation language downloads from Apple, optional update chec
 <h2 align="center" id="roadmap">Roadmap</h2>
 
 <details>
-<summary><strong>Release history and next release</strong></summary>
+<summary><strong>Release history</strong></summary>
 
 See [the changelog](CHANGELOG.md) for the full list of changes.
 
@@ -232,12 +232,12 @@ See [the changelog](CHANGELOG.md) for the full list of changes.
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
 | **0.14.x** ✅ | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice, translate dictation, queue longer files and transcribe files from the command line |
 
-**Next release**
+**New in 0.15.0**
 
 - [Record a meeting](docs/MEETINGS.md) from Mouthtype’s menu. The recording, transcript and speaker names stay on your Mac. Use **Make notes** to write a summary and action items with the local Thorough model.
 - Filter Home by date or type an English question to search for the words in it. See [searching saved takes](docs/USAGE.md#find-an-old-take).
 - Advanced is always visible, and **Show trophies** controls the shelf and notifications. Stats uses your previously saved typing speed or 40 words per minute.
-- [Optional iCloud sync](docs/SETTINGS.md#icloud-sync) in builds with iCloud configured. It copies spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio, history and automatic sending preferences stay on each Mac.
+- [Optional iCloud sync](docs/SETTINGS.md#icloud-sync) is off by default. It copies spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio, history and automatic sending preferences stay on each Mac.
 
 See [known limits](https://docs.mouthtype.app/reference/known-limits/) for checks still open.
 

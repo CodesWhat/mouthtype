@@ -86,13 +86,16 @@ for (const width of [1440, 320]) {
 
 test("start describes the current release features", async ({ page }) => {
   await page.goto("/start/");
-  await expect(page.locator("main")).toContainText("0.14.0");
+  await expect(page.locator("main")).toContainText("0.15.0");
   await expect(page.locator("#install")).toContainText("Download");
   await expect(page.locator("#permissions")).toContainText("Microphone");
   await expect(page.locator("#permissions")).toContainText("Accessibility");
   await expect(page.locator("#first-take")).toContainText("release");
   await expect(page.locator("#your-build")).toContainText("Settings");
-  await expect(page.locator("#your-build")).toContainText("Transcribe File…");
+  await expect(page.locator("#your-build")).toContainText("Record Meeting…");
+  await expect(page.locator("#your-build")).toContainText("Filter saved takes");
+  await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/meeting-recording/"]')).toBeVisible();
+  await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/reference/settings/#icloud-sync"]')).toBeVisible();
   await expect(page.locator('#your-build a[href="https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md"]')).toBeVisible();
   await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/transcribe-audio-files/"]')).toBeVisible();
   await page.getByRole("link", { name: "If something gets stuck" }).click();

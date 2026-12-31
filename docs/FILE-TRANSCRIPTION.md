@@ -52,7 +52,7 @@ Turn on **Identify speakers** in the window to label who is talking. It is off b
 
 The 2-hour and 4 GB limits apply as usual. The model comes from `FluidInference/speaker-diarization-coreml` at a pinned commit in `ModelPins`.
 
-## Name speakers (unreleased)
+## Name speakers
 
 When a transcript has speaker labels, **Name speakers** appears above it. It opens a sheet that lists each speaker with the first thing they said and a box for their name. Press **Save**, or <kbd>Command</kbd>+<kbd>Return</kbd>. <kbd>Escape</kbd> or **Cancel** closes it without changing anything.
 

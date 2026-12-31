@@ -1,4 +1,4 @@
-# Mouthtype 0.14.0
+# Mouthtype 0.15.0
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,13 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.15.0
+
+- Record a meeting from the menu and get a transcript with speaker labels. Make notes adds a summary and action items with the Thorough model. Open saved transcripts and notes from the Meetings menu. [Record a meeting](MEETINGS.md)
+- Give speakers names in the Transcribe File window. The names appear in the transcript and exports and are saved with meetings. [Name speakers](FILE-TRANSCRIPTION.md#name-speakers)
+- Turn on iCloud sync in Settings > Mac to share spellings, phrases, transforms, Style rules and many settings with your other Macs. Your history, recordings, stats and trophies stay on each Mac. [iCloud sync](SETTINGS.md#icloud-sync)
+- Filter history by date or type an English question to find takes with words from it. Settings has fewer switches, and Advanced is always visible.
 
 ## What changed in 0.14.0
 
@@ -419,7 +426,7 @@ Cleanup is off when the config has no `cleanup` key (`setup_speech.py` writes `b
 
 ## Local data and removal
 
-History, dictionary, settings and recordings are stored on your Mac. If you turn on [iCloud sync](SETTINGS.md#icloud-sync) in a build that has it, your dictionary and many settings are also copied to your private iCloud. History and recordings aren't. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
+History, dictionary, settings and recordings are stored on your Mac. If you turn on [iCloud sync](SETTINGS.md#icloud-sync), your dictionary and many settings are also copied to your private iCloud. History and recordings aren't. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
 - In **Settings > Advanced > History and storage**, choose 1, 7, 14, 30 or 90 days, or No age limit, plus a 2 GB or 10 GB limit. Defaults stay 90 days and 2 GB.
 - Mouthtype applies the current limits at launch and about every six hours while idle, to files in the current archive. Recovery recordings and recordings without a History row follow the same limits after 30 days. Recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.

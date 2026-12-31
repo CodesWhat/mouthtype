@@ -225,7 +225,7 @@ The choice applies as soon as you change it. A missing value means While a windo
 
 ### iCloud sync
 
-**Settings > Mac > iCloud sync** keeps some of your libraries and settings the same on your Macs, through your own private iCloud database. It's off until you turn it on, and needs no Mouthtype account. The section only shows in a build of Mouthtype that has iCloud set up.
+**Settings > Mac > iCloud sync** keeps some of your libraries and settings the same on your Macs, through your own private iCloud database. It's off until you turn it on, and needs no Mouthtype account. The signed Mac release includes iCloud sync. Builds from source need an iCloud provisioning profile to show this section.
 
 | Syncs | Stays on each Mac |
 | --- | --- |
