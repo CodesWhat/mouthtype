@@ -15,7 +15,7 @@ final class MeetingController {
         var startedAt: Date
     }
 
-    static let leftoverNote = "This meeting recording was cut off. It has been finished now."
+    static let leftoverNote = "This meeting recording was cut off. The audio is recovered. Its transcript won\u{2019}t be saved automatically."
     static var limitText: String {
         let minutes = Int(MeetingRecorder.stopAfter) / 60
         return String(format: "%d:%02d", minutes / 60, minutes % 60)
@@ -29,12 +29,11 @@ final class MeetingController {
     /// False while quitting, installing an update or clearing history.
     var mayStart: @MainActor () -> Bool = { true }
     var confirm: @MainActor (_ historyPaused: Bool) -> Bool = { _ in false }
-    /// Read once for each question, so what it says is what `list` is told.
+    /// Read for each question and again when handing the recording to the queue.
     var historyPaused: @MainActor () -> Bool = { false }
     var requestMicrophone: @MainActor () async -> AVAuthorizationStatus = { .denied }
     var startFailed: @MainActor (String) -> Void = { _ in }
-    /// Lists a saved recording in Transcribe File, with speakers on for it. The last is true when the question before it
-    /// said its transcript won't be saved.
+    /// Lists a saved recording with speakers on. The last argument withholds its automatic transcript from History.
     var list: @MainActor (URL, String?, Bool) -> Void = { _, _, _ in }
     /// Says what happened to a recording that left no file to list.
     var note: @MainActor (String) -> Void = { _ in }
@@ -53,7 +52,7 @@ final class MeetingController {
     let textStore: MeetingTextStore
     private var isStarting = false
     private var isQuitting = false
-    /// The question before the last recording said History was paused.
+    /// History was paused during the question or the current recording.
     private var askedWhilePaused = false
     /// A recording was seen and its result hasn't been handed on.
     private var isTaking = false
@@ -108,9 +107,9 @@ final class MeetingController {
     func start() {
         sync()
         guard phase == .idle, !isQuitting, mayStart() else { return }
+        askedWhilePaused = historyPaused()
         isStarting = true
         sync()
-        askedWhilePaused = historyPaused()
         guard confirm(askedWhilePaused) else { return finishStarting() }
         // Leaving from here on drops this start, even if they're back before it would record.
         let confirmed = departures
@@ -120,6 +119,10 @@ final class MeetingController {
     func stop() {
         recorder.stop()
         sync()
+    }
+
+    func historyDidPause() {
+        if phase != .idle || isTaking { askedWhilePaused = true }
     }
 
     /// Stops and saves before the app exits. Nothing is shown.
@@ -138,7 +141,9 @@ final class MeetingController {
         leftovers = Task { [weak self] in
             let urls = await OffPool.run { Self.finishPartials(in: archive) }
             guard let self, !self.isQuitting, !urls.isEmpty else { return }
-            for url in urls { self.list(url, Self.leftoverNote, false) }
+            // A partial recording doesn't say whether History was paused. Offer the result for this session
+            // without automatically saving its text. Opening the recording again starts a new run.
+            for url in urls { self.list(url, Self.leftoverNote, true) }
             self.show()
         }
     }
@@ -211,7 +216,7 @@ final class MeetingController {
         guard !isQuitting, let reason = recorder.stopReason, let outcome = recorder.outcome else { return }
         let message = Self.message(reason: reason, outcome: outcome, lostSeconds: recorder.lostSeconds)
         if case .saved(let url) = outcome {
-            list(url, message, askedWhilePaused)
+            list(url, message, askedWhilePaused || historyPaused())
         } else if let message {
             note(message)
         }

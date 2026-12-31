@@ -101,7 +101,7 @@ private struct NamingSpeakers: SpeakerDiarizing {
     }
     private func asking(_ queue: FileTranscriptionQueue) -> Questions {
         let questions = Questions()
-        queue.askToReplace = { names, _, answer in
+        queue.askToReplace = { names, _, _, answer in
             questions.asked.append(names)
             questions.answers.append(answer)
         }

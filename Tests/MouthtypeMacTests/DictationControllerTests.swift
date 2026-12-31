@@ -2123,6 +2123,37 @@ private final class FakeCorrections: CorrectionObserving {
 
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct DictationControllerTests {
+    @Test func dictationDuringAMeetingLeavesTheRecordingIntact() async throws {
+        let rig = Rig()
+        let source = FakeMeetingSource()
+        let screen = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: NotificationCenter(), state: FakeScreenState())
+        let recorder = MeetingRecorder(
+            source: source, screen: screen, archive: MeetingRecorder.archive(supportDirectory: TestScratch.folder("overlap")),
+            workspaceCenter: rig.workspaceCenter)
+        try await recorder.start(consented: true)
+        defer { recorder.stop() }
+        let block = [Float](repeating: 0.25, count: 8_000)
+        source.send(block)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.log.contains("capture.start"))
+        source.send(block)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(recorder.state == .recording)
+        source.send(block)
+        recorder.stop()
+        guard case .saved(let url) = recorder.outcome else {
+            Issue.record("Meeting was not saved")
+            return
+        }
+        let samples = try AudioArchive.read(contentsOf: url)
+        #expect(samples.count == block.count * 3)
+        #expect(samples.allSatisfy { abs($0 - 0.25) < 0.001 })
+        #expect(recorder.lostSeconds == 0)
+    }
+
     @Test @MainActor func provisionalWordsNeverInsertAndFinalDeliversOnce() async {
         let rig = Rig(previewEnabled: true)
         rig.capture.available = 48_000

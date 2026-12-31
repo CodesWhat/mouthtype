@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dropping a changed meeting recording into Transcribe File now asks before replacing speaker names, including ones you’re still typing.
+- Pausing history during a meeting recording, transcription or notes now keeps that result out of saved history even if you resume before it finishes. Mouthtype recovers interrupted recordings without automatically saving their transcripts.
 - On Mac, a knock or other short loud sound no longer makes Mouthtype drop the quiet words around it.
 - On Mac, a damaged vocabulary file in the Parakeet speech model could stop dictation until you deleted the model. Mouthtype now downloads that file again by itself.
 - On Mac, new trophies keep their New tag until you scroll to them in Stats.

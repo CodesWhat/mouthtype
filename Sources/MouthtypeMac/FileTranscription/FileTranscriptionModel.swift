@@ -71,6 +71,7 @@ final class FileTranscriptionModel {
     var hasResult: Bool { !text.isEmpty }
     var hasWords: Bool { hasResult && !words.isEmpty }
     var isMakingNotes: Bool { notesProgress != nil }
+    var hasSpeakerNames: Bool { speakerTurns.contains { $0.name != nil } }
     /// True when the file's size or date differ from what the last run started on. One that can't be read hasn't changed.
     var changedOnDisk: Bool {
         guard let started else { return false }
@@ -105,10 +106,11 @@ final class FileTranscriptionModel {
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     /// Counts the tries at notes, so one that was cancelled can't report over the next.
     @ObservationIgnored private var notesAttempt = 0
+    @ObservationIgnored private var notesWerePaused = false
     /// Notes landed while a run was going, when they couldn't be kept.
     @ObservationIgnored private var hasNotesToKeep = false
     /// Told when a run, new notes or new speaker names have changed what there is to keep. The first is true for a new
-    /// transcript, the second for a change that was begun while History was paused.
+    /// transcript, the second for notes that were made while History was paused.
     @ObservationIgnored var resultChanged: @MainActor (Bool, Bool) -> Void = { _, _ in }
 
     init(
@@ -332,6 +334,7 @@ final class FileTranscriptionModel {
         guard notesMessage == nil else { return }
         let blocks = speakerTurns.isEmpty ? MeetingNotes.blocks(of: text) : MeetingNotes.blocks(of: speakerTurns)
         notesProgress = NotesProgress(done: 0, total: MeetingNotes.expectedCalls(forBlocks: blocks.count))
+        notesWerePaused = historyPaused
         notesAttempt += 1
         let attempt = notesAttempt
         model.holdNotesModel()
@@ -349,13 +352,17 @@ final class FileTranscriptionModel {
                 self.isUnsaved = true
                 self.notesProgress = nil
                 if self.isBusy { self.hasNotesToKeep = true }
-                self.resultChanged(false, historyPaused)
+                self.resultChanged(false, self.notesWerePaused)
             } catch {
                 guard let self, attempt == self.notesAttempt else { return }
                 self.notesMessage = Self.notesFailure(error)
                 self.notesProgress = nil
             }
         }
+    }
+
+    func historyDidPause() {
+        if isMakingNotes { notesWerePaused = true }
     }
 
     /// Keeps the transcript and any earlier notes.

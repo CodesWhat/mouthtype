@@ -110,19 +110,23 @@ import UniformTypeIdentifiers
         return alert
     }
 
-    /// Asked before a run replaces notes, or transcripts that haven't been copied or saved. With notes the transcripts may
-    /// well have been saved, so it doesn't say otherwise.
-    static func replaceAlert(_ filenames: [String], hasNotes: Bool = false) -> NSAlert {
+    /// Asked before a run replaces notes, meeting names or unsaved transcripts.
+    static func replaceAlert(_ filenames: [String], hasNotes: Bool = false, hasNames: Bool = false) -> NSAlert {
         let alert = NSAlert()
         let one = filenames.count == 1
         let names = filenames.joined(separator: ", ")
-        let transcripts = "\(filenames.count) \(hasNotes ? "" : "unsaved ")\(one ? "transcript" : "transcripts")"
-        alert.messageText = "Replace \(transcripts)\(hasNotes ? (one ? " and its notes" : " and their notes") : "")?"
+        let transcripts = "\(filenames.count) \(hasNotes || hasNames ? "" : "unsaved ")\(one ? "transcript" : "transcripts")"
+        let companions = hasNotes ? "notes" : hasNames ? "speaker names" : nil
+        alert.messageText = "Replace \(transcripts)\(companions.map { (one ? " and its " : " and their ") + $0 } ?? "")?"
         alert.informativeText =
-            hasNotes
-            ? "Running \(names) again replaces the \(one ? "transcript" : "transcripts"), including any notes and speaker names."
-            : "\(names) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
-                + "Running again replaces \(one ? "it" : "them"), including any speaker names."
+            if hasNotes {
+                "Running \(names) again replaces the \(one ? "transcript" : "transcripts"), including any notes and speaker names."
+            } else if hasNames {
+                "Running \(names) again replaces the \(one ? "transcript" : "transcripts") and speaker names."
+            } else {
+                "\(names) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
+                    + "Running again replaces \(one ? "it" : "them"), including any speaker names."
+            }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Run again").hasDestructiveAction = true
         makeCancelDefault(alert)

@@ -350,6 +350,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.meetingStore = meeting?.textStore
         model.home.meetingRecovery = { [weak self] in await self?.meeting?.leftovers?.value }
         model.home.meetingInProgress = { [weak self] in self?.meeting.map { $0.phase != .idle } == true }
+        model.onHistoryPaused = { [weak self] in
+            self?.meeting?.historyDidPause()
+            self?.fileTranscriptionQueue.historyDidPause()
+        }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
         model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }
         model.historyImport.blocker = { [weak self] in
