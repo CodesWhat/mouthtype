@@ -123,11 +123,34 @@ import Testing
         let sidebar = stops.prefix { $0.isProxy && $0.x < SettingsTheme.sidebarWidth }
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
         let pageStops = stops.dropFirst(sidebar.count).filter { ($0.isProxy || $0.isMenu) && $0.x >= SettingsTheme.sidebarWidth }
-        #expect(pageStops.count == 6, "Expected Transcribe a file, Manage takes, then a menu and Copy per take")
+        #expect(pageStops.count == 7, "Expected Transcribe a file, the date menu, Manage takes, then a menu and Copy per take")
         let chain = try keyViewChain(window)
         for (current, next) in zip(chain, chain.dropFirst()) {
             #expect(next.previousKeyView === current, "previousKeyView of \(type(of: next)) does not mirror nextKeyView")
         }
+    }
+
+    /// Choose dates puts the form up in a popover, and Escape there takes it down with the range unchanged. A popover needs a
+    /// window on screen, so `HomeDateRenderTests` can't check this part.
+    @Test func chooseDatesPutsUpItsFormAndEscapeTakesItDown() async throws {
+        let home = HomeLogModel(store: try TranscriptStore(url: TestScratch.folder("home-dates-keys").appendingPathComponent("history.sqlite")))
+        home.range = .lastWeek
+        let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: false, home: home)
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
+        func datePickers(_ view: NSView) -> Int { (view is NSDatePicker ? 1 : 0) + view.subviews.map(datePickers).reduce(0, +) }
+        func form() -> NSWindow? {
+            NSApp.windows.first { $0 !== window && $0.isVisible && $0.contentView.map(datePickers) == 2 }
+        }
+        home.choosingDates = true
+        #expect(await awaitCondition { form() != nil })
+        let popover = try #require(form())
+        let escape = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: popover.windowNumber, context: nil,
+                characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        #expect(popover.performKeyEquivalent(with: escape))
+        #expect(await awaitCondition { !home.choosingDates && form() == nil })
+        #expect(home.range == .lastWeek)
     }
 
     @Test func tabReachesStyleRowActionMenus() async throws {

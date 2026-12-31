@@ -34,6 +34,12 @@ The app includes a native Mouthtype window with Home, Stats, Dictionary, Transfo
 
 Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for queued files and unsaved file transcripts, while the app stays open. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.
 
+## Find an old take
+
+Type in **Search saved takes** on Home to find takes by their words or the app they went into. The menu beside it keeps the list to Today, Yesterday, This week, Last week, This month, Last month or the days you pick under **Choose dates…**, with or without search words. A take belongs to the day it was where you made it, and weeks start on the day your Mac's calendar starts them. **Any time** or the × beside the menu brings everything back. The range isn't saved.
+
+If a search that starts with an English question or request, such as "what did I say about", "when did I mention", "where did I talk about", "find the take about" or "show me takes about", matches nothing as typed, Mouthtype searches once more on the words after that phrase, leaving out small words such as "the", "and" and "for" unless nothing else is left, and says which words it searched for. No other search is changed. It finds takes. It doesn't answer the question, and no model reads your history.
+
 ## Recording and shortcuts
 
 **Settings → General → Recording behavior** offers **Hold to talk** (the default) or **Press to toggle**. Toggle starts recording with one press and stops with the next; releasing the shortcut keeps recording. This preserves your chosen key or combination.

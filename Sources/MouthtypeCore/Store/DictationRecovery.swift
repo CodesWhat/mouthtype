@@ -22,6 +22,8 @@ public struct RecoverableDictation: Sendable, Equatable {
     public var languageCandidates: [String] = []
     /// What the engine heard before cleanup, when the row stored it. Kept so a take that never finished can still be copied.
     public var rawText: String?
+    /// The day stored with its row (`local_day`). Nil when there is no row.
+    public var day: String?
 }
 
 /// What a launch found: the newest dictation worth offering and how many older ones were set aside.
@@ -49,7 +51,7 @@ public enum DictationRecovery {
                     id: row.id, startedAt: Date(timeIntervalSince1970: row.startedAt), audioURL: audio.url,
                     seconds: audio.seconds, isPartial: audio.url == archive.partialURL(for: row.id), language: row.language,
                     languageCandidates: splitCandidates(row.languageCandidates),
-                    rawText: row.rawText.flatMap { $0.isEmpty ? nil : $0 }
+                    rawText: row.rawText.flatMap { $0.isEmpty ? nil : $0 }, day: row.localDay
                 )
             }
         let orphans = try orphans(store: store, archive: archive, before: launchedAt)
@@ -101,7 +103,7 @@ public enum DictationRecovery {
                 return RecoverableDictation(
                     id: row.id, startedAt: Date(timeIntervalSince1970: row.startedAt), audioURL: url,
                     seconds: Double(size - 44) / Double(AudioArchive.sampleRate * 2), isPartial: false, isCompleted: true,
-                    language: row.language, languageCandidates: splitCandidates(row.languageCandidates)
+                    language: row.language, languageCandidates: splitCandidates(row.languageCandidates), day: row.localDay
                 )
             }
             return nil

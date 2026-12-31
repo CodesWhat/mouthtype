@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- On Mac, narrow Home's history to today, a week, a month or dates you pick, and type an English question to find the takes with its words.
 - iCloud sync on Mac, off by default, in builds with iCloud set up. It keeps your spellings, phrases, transforms, Style rules and many settings the same on your Macs through your private iCloud. History, audio, stats and trophies don't sync.
 - On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Make notes on the transcript writes a summary and action items with the Thorough model, on your Mac. The transcript and notes are saved, and the Meetings menu opens earlier ones. Delete meeting removes one, and Clear history removes them all.
 - Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript. Names given to a meeting's speakers are saved with the meeting.
@@ -45,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Mac, an app that comes under two IDs, such as Microsoft Teams, can't end up in two Style contexts when you add it to one.
 - On Mac, Style instructions you're still typing stay when the saved ones change somewhere else.
 - On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
+- On Mac, the words of a failed take could still be copied from Home after they expired, if the window stayed open.
 - On Mac, the recording clock no longer crowds the buttons or the level meter at ten minutes, and the Hi-Fi padlock stays up while a locked take keeps recording.
 - On Mac, long messages on the recording bar stay readable to the end with Reduce Motion on, and a long error no longer bends the light Matrix screen.
 - The website's speed test no longer runs your typed words off the card, and an old error clears when you start again.
