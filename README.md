@@ -67,7 +67,7 @@ Natural speech in, clean text out.
 | Troubleshooting | [docs.mouthtype.app/troubleshooting](https://docs.mouthtype.app/troubleshooting/) |
 | Known limits for 0.14.0 | [docs.mouthtype.app/reference/known-limits](https://docs.mouthtype.app/reference/known-limits/) |
 | Release notes | [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt) |
-| Roadmap | See [Roadmap](#roadmap) below |
+| Roadmap | [Release history and next release](#roadmap) |
 | Changelog | [`CHANGELOG.md`](CHANGELOG.md) |
 | Contributing | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Code of conduct | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) |
@@ -211,9 +211,9 @@ Model downloads, translation language downloads from Apple, optional update chec
 <h2 align="center" id="roadmap">Roadmap</h2>
 
 <details>
-<summary><strong>Shipped and planned</strong></summary>
+<summary><strong>Release history and next release</strong></summary>
 
-High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-release detail.
+See [the changelog](CHANGELOG.md) for the full list of changes.
 
 | Version | Theme | Highlights |
 | --- | --- | --- |
@@ -231,11 +231,15 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.12.x** ✅ | Achievements and support | A shelf of 27 trophies, optional achievement toasts and support links; Linux packaging remains experimental source |
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
 | **0.14.x** ✅ | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice, translate dictation, queue longer files and transcribe files from the command line |
-| **0.15** planned | Sync | Optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
-| **0.16** planned | Meetings | Capture meeting notes locally from the mic and system audio without a bot |
-| **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 
-**Still open:** fresh-install, VoiceOver, and Bluetooth and USB microphone verification, and wider app-compatibility testing. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
+**Next release**
+
+- [Record a meeting](docs/MEETINGS.md) from Mouthtype’s menu. The recording, transcript and speaker names stay on your Mac. Use **Make notes** to write a summary and action items with the local Thorough model.
+- Filter Home by date or type an English question to search for the words in it. See [searching saved takes](docs/USAGE.md#find-an-old-take).
+- Advanced is always visible, and **Show trophies** controls the shelf and notifications. Stats uses your previously saved typing speed or 40 words per minute.
+- [Optional iCloud sync](docs/SETTINGS.md#icloud-sync) in builds with iCloud configured. It copies spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio, history and automatic sending preferences stay on each Mac.
+
+See [known limits](https://docs.mouthtype.app/reference/known-limits/) for checks still open.
 
 </details>
 

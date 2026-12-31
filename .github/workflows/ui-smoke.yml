@@ -124,6 +124,22 @@ jobs:
           sudo -n DevToolsSecurity -enable || true
           sudo -n automationmodetool enable-automationmode-without-authentication || true
 
+      - name: Check clipboard delivery before granting Accessibility
+        env:
+          TEST_RUNNER_UI_SMOKE_BEFORE_GRANT: "1"
+        run: |
+          xcodebuild test \
+            -project "$RUNNER_TEMP/MouthtypeUISmoke.xcodeproj" \
+            -scheme MouthtypeUISmoke \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/ui-smoke-derived" \
+            -resultBundlePath "$RUNNER_TEMP/ui-smoke-before-grant.xcresult" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -only-testing:MouthtypeUISmoke/MouthtypeSmokeTests/testDictationWithoutAccessibilityCopiesInsteadOfPasting
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/ui-smoke-before-grant.xcresult" |
+            jq -e '.passedTests == 1 and .skippedTests == 0'
+
       # The insertion smoke pastes a take into TextEdit, which needs Accessibility for the ad-hoc signed bundle. This writes the
       # grant into the system TCC database (hosted image, passwordless sudo, SIP off) and reads it back. It is allowed to fail:
       # the insertion test then skips with the reason, and the Copy-card tests still run. Only this CI job ever runs it.
@@ -161,7 +177,7 @@ jobs:
         if: ${{ failure() }}
         with:
           name: ui-smoke-xcresult
-          path: ${{ runner.temp }}/ui-smoke.xcresult
+          path: ${{ runner.temp }}/ui-smoke*.xcresult
           if-no-files-found: ignore
 
   # The three Settings tests swift.yml skips because they need a focused real desktop: key-window keyboard navigation, the live

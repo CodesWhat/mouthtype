@@ -13,7 +13,7 @@ Only you can start a recording, from the menu. Links, scripts, the local API, MC
 
 ## The transcript
 
-The recording opens in [Transcribe Audio File](FILE-TRANSCRIPTION.md), where speakers are identified automatically. Your saved **Identify speakers** choice stays as it was. The first time, Mouthtype downloads the 22 MB speaker model. Speakers are labelled "Speaker 1", "Speaker 2" and so on. If the model can't be downloaded or identifying speakers fails, you still get a plain transcript.
+The recording opens in [Transcribe File](FILE-TRANSCRIPTION.md), where speakers are identified automatically. Your saved **Identify speakers** choice stays as it was. The first time, Mouthtype downloads the 22 MB speaker model. Speakers are labelled "Speaker 1", "Speaker 2" and so on. If the model can't be downloaded or identifying speakers fails, you still get a plain transcript.
 
 The transcript and its speakers are saved on your Mac, so they're still there after you quit.
 
@@ -21,11 +21,13 @@ Click **Name speakers** to put names on the speakers. A meeting's names are save
 
 ## Open an earlier meeting
 
-Choose **Meetings** in Mouthtype's menu. It lists your 10 newest recordings by the date and time they started. Picking one opens it in Transcribe Audio File with its saved transcript and notes, without transcribing it again. One with no saved transcript is transcribed like a new recording. The menu item is there once you have a recording.
+Choose **Meetings** in Mouthtype's menu. It lists your 10 newest recordings by the date and time they started. Picking one opens it in Transcribe File with its saved transcript and notes, without transcribing it again. One with no saved transcript is transcribed like a new recording. The menu item is there once you have a recording.
 
-A recording from the meetings folder that you choose or drop into Transcribe Audio File opens the same way. If a recording stopped by itself or is missing some audio, the note saying so is saved with its transcript.
+A recording from the meetings folder that you choose or drop into Transcribe File opens the same way. If a recording stopped by itself or is missing some audio, the note saying so is saved with its transcript.
 
-While [Pause history](SETTINGS.md#advanced) is on, Mouthtype saves no transcript, names or notes, and the question before a recording says so. The recording stays. If it was paused when a recording or a transcription started, that transcript isn't saved even if you resume before it finishes. If you name a speaker or make notes while it's paused, Mouthtype stops saving that meeting's changes, even after you resume, until it's transcribed again, or you remove it from the list and open it again, or restart Mouthtype. Use **Copy** or **Save…** to keep them. Opening it later transcribes it again only if no transcript was saved for it. **Keep text for** doesn't apply to meetings.
+If [Pause history](SETTINGS.md#advanced) is on at any point while you record, transcribe or make notes, Mouthtype keeps the recording and skips saving that result and any further changes to it. Resuming history before the work finishes doesn't change that. The same applies if you rename a speaker while history is paused. Any transcript and notes already saved stay on disk. Use **Copy** or **Save…** to keep new text yourself.
+
+After a crash, Mouthtype can recover the audio and show a transcript without saving the text automatically. To save text again, run a fresh transcription with history on, or remove the unsaved meeting from the list and open it again. A meeting with saved text opens that version. **Keep text for** doesn't apply to meetings.
 
 ## Summary and action items
 
@@ -42,7 +44,7 @@ Notes use the names the speakers had when you made them. After a rename, **Make 
 
 Read them before you rely on them, since the model can get things wrong or miss an action item. Notes are saved with the transcript. If a change to a meeting can't be saved, the meeting says so, and you can keep it with **Copy** or **Save…**.
 
-Transcribing a meeting again replaces its notes, so Mouthtype asks first.
+Mouthtype asks before transcribing a meeting again if that would replace notes or speaker names. This includes names you’re still typing when you drop a changed recording into the window.
 
 ## Where the recordings and text are
 
@@ -52,7 +54,7 @@ Each meeting's transcript and notes are in `~/Library/Application Support/Moutht
 
 A meeting stays on your Mac until you delete it. The audio age and size limits don't apply to meetings.
 
-To delete one, open it from **Meetings**, or choose its recording in Transcribe Audio File, and click **Delete meeting…**. That removes the recording, transcript and notes, and you can't undo it. **Remove** and **Clear finished** only take it off the list. **Clear history…** removes every meeting along with your history and takes them off that list. It removes every recording in the meetings folder and their text files, and leaves other files in the text folder alone. If you delete a recording in Finder, its text file stays until you clear history.
+To delete one, open it from **Meetings**, or choose its recording in Transcribe File, and click **Delete meeting…**. That removes the recording, transcript and notes, and you can't undo it. **Remove** and **Clear finished** only take it off the list. **Clear history…** removes every meeting along with your history and takes them off that list. It removes every recording in the meetings folder and their text files, and leaves other files in the text folder alone. If you delete a recording in Finder, its text file stays until you clear history.
 
 ## Permissions
 

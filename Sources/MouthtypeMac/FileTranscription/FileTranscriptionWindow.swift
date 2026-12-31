@@ -43,9 +43,9 @@ import SwiftUI
         window.setContentSize(FileTranscriptionView.size)
         window.delegate = self
         window.center()
-        queue.askToReplace = { [weak self] filenames, hasNotes, answer in
+        queue.askToReplace = { [weak self] filenames, hasNotes, hasNames, answer in
             guard let self, let window = self.window else { return answer(false) }
-            let alert = FileTranscriptionPanels.replaceAlert(filenames, hasNotes: hasNotes)
+            let alert = FileTranscriptionPanels.replaceAlert(filenames, hasNotes: hasNotes, hasNames: hasNames)
             questions.append(Question(alert: alert, answer: answer))
             // AppKit holds it back while another sheet is up.
             alert.beginSheetModal(for: window) { [weak self] response in

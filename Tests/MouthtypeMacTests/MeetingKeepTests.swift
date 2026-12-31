@@ -147,11 +147,13 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
 /// The replace questions a queue asked, and where each answer goes.
 @MainActor private final class Asked {
     var hasNotes: [Bool] = []
+    var hasNames: [Bool] = []
     var answers: [@MainActor (Bool) -> Void] = []
 
     init(_ queue: FileTranscriptionQueue) {
-        queue.askToReplace = { [unowned self] _, notes, answer in
+        queue.askToReplace = { [unowned self] _, notes, names, answer in
             hasNotes.append(notes)
+            hasNames.append(names)
             answers.append(answer)
         }
     }
@@ -470,17 +472,23 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(try Data(contentsOf: meetings.textFile) == bytes)
     }
 
-    /// The question said History was paused, or it was when the run started. It is back on by the time the run ends.
-    @Test(arguments: [true, false])
-    func aRunThatBeganPausedIsNotSavedButALaterOneIs(isAsked: Bool) async throws {
+    /// History was paused before or during the run. It is back on by the time the run ends.
+    @Test(arguments: ["recording", "start", "during"])
+    func aRunAffectedByHistoryPauseIsNotSavedButALaterOneIs(pausedAt: String) async throws {
         let meetings = Meetings()
         try meetings.record()
         let (queue, store) = meetings.app()
         let gate = DownloadGate()
         meetings.gate = gate
-        HistoryPauseSetting.set(!isAsked, in: meetings.defaults)
-        queue.add([meetings.recording], identifyingSpeakers: true, historyPaused: isAsked)
+        HistoryPauseSetting.set(pausedAt == "start", in: meetings.defaults)
+        queue.add([meetings.recording], identifyingSpeakers: true, historyPaused: pausedAt == "recording")
         let model = try #require(queue.items.first?.model)
+        if pausedAt == "during" {
+            let settings = SettingsModel(defaults: meetings.defaults)
+            settings.onHistoryPaused = queue.historyDidPause
+            settings.setHistoryPaused(true)
+            settings.setHistoryPaused(false)
+        }
         HistoryPauseSetting.set(false, in: meetings.defaults)
         await gate.release()
         await pollUntil { model.state == .finished }
@@ -1037,8 +1045,8 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(await store.load(id: Meetings.name)?.notes == nil)
     }
 
-    @Test(arguments: ["start", "end"])
-    func notesBegunOrFinishedWhileHistoryIsPausedAreNotSaved(pausedAt: String) async throws {
+    @Test(arguments: ["start", "during", "end"])
+    func notesMadeWhileHistoryIsPausedAreNotSaved(pausedAt: String) async throws {
         let meetings = Meetings()
         try meetings.record()
         let (queue, store) = meetings.app()
@@ -1052,6 +1060,12 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         HistoryPauseSetting.set(pausedAt == "start", in: meetings.defaults)
         queue.makeNotes(try #require(queue.shown).id)
         await pollUntil { meetings.notes.prompts.count == 1 }
+        if pausedAt == "during" {
+            let settings = SettingsModel(defaults: meetings.defaults)
+            settings.onHistoryPaused = queue.historyDidPause
+            settings.setHistoryPaused(true)
+            settings.setHistoryPaused(false)
+        }
         HistoryPauseSetting.set(pausedAt == "end", in: meetings.defaults)
         await reply.release()
         await pollUntil { !model.isMakingNotes }
@@ -1074,6 +1088,43 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         queue.add([meetings.recording])
         await pollUntil { model.state == .finished && meetings.runs == 1 }
         #expect(model.plainText == "Low. High.")
+    }
+
+    @Test(arguments: [false, true])
+    func droppingAnEditedRecordingAsksBeforeReplacingItsNames(draft: Bool) async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let id = try #require(queue.shown).id
+        if draft {
+            let naming = try #require(queue.speakerNaming(id))
+            naming.names[1] = "Ana"
+            queue.openNaming = naming
+        } else {
+            try await name([1: "Ana"], queue, store, in: meetings)
+        }
+        #expect(!model.isUnsaved)
+        let saved = try Data(contentsOf: meetings.textFile)
+        let asked = Asked(queue)
+        try meetings.changeRecording()
+
+        queue.add([meetings.recording])
+        #expect(asked.hasNotes == [false] && asked.hasNames == [true])
+        let cancel = try #require(asked.answers.first)
+        cancel(false)
+        #expect(meetings.runs == 1 && model.state == .finished)
+        #expect(try Data(contentsOf: meetings.textFile) == saved)
+        #expect(draft ? queue.openNaming?.names[1] == "Ana" : model.text.contains("Ana"))
+
+        queue.add([meetings.recording])
+        queue.openNaming = nil
+        #expect(asked.hasNames == [true, true])
+        let replace = try #require(asked.answers.last)
+        replace(true)
+        await pollUntil { model.state == .finished && meetings.runs == 2 }
+        await meetings.settle(store)
+        #expect(!model.hasSpeakerNames && model.plainText == "Low. High.")
     }
 
     @Test func anOlderSaveThatFailedSaysNothingOnceANewerOneIsAskedFor() async throws {
@@ -1188,6 +1239,13 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(two.messageText == "Replace 2 transcripts and their notes?")
         #expect(two.informativeText == "Running a.wav, b.wav again replaces the transcripts, including any notes and speaker names.")
         #expect(one.buttons.map(\.title) == ["Cancel", "Run again"])
+    }
+
+    @Test func theQuestionAboutSpeakerNamesDoesntSayTheTranscriptIsUnsaved() {
+        let alert = FileTranscriptionPanels.replaceAlert(["talk.wav"], hasNames: true)
+        #expect(alert.messageText == "Replace 1 transcript and its speaker names?")
+        #expect(alert.informativeText == "Running talk.wav again replaces the transcript and speaker names.")
+        #expect(alert.buttons.map(\.title) == ["Cancel", "Run again"])
     }
 
     @Test func namesAndNotesMadeWhilePausedAreNeverSavedLater() async throws {

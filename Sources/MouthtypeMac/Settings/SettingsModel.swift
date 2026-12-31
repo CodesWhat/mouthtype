@@ -23,6 +23,7 @@ struct InputChange {
     private let isRecording: @MainActor () -> Bool
     private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
+    @ObservationIgnored var onHistoryPaused: @MainActor () -> Void = {}
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
     private let onToneShortcutChanged: @MainActor () -> Void
@@ -958,6 +959,7 @@ struct InputChange {
     func setHistoryPaused(_ paused: Bool) {
         HistoryPauseSetting.set(paused, in: defaults)
         historyPaused = paused
+        if paused { onHistoryPaused() }
     }
 
     func setContextNames(_ enabled: Bool) {

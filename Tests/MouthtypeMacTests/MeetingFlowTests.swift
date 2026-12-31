@@ -609,7 +609,7 @@ private final class QuietInput: CaptureInputDriving {
         #expect(MeetingController.finishPartials(in: flow.archive).isEmpty)
     }
 
-    private enum Pausing: CaseIterable { case atTheQuestion, duringTheRecording }
+    private enum Pausing: CaseIterable { case atTheQuestion, duringTheRecording, pausedThenResumed }
 
     @Test(arguments: Pausing.allCases)
     private func aMeetingRecordedWithHistoryPausedIsNotSavedAsText(pausing: Pausing) async throws {
@@ -631,6 +631,12 @@ private final class QuietInput: CaptureInputDriving {
         if pausing == .atTheQuestion { HistoryPauseSetting.set(true, in: flow.defaults) }
         await flow.start()
         HistoryPauseSetting.set(pausing == .duringTheRecording, in: flow.defaults)
+        if pausing == .pausedThenResumed {
+            let settings = SettingsModel(defaults: flow.defaults)
+            settings.onHistoryPaused = flow.meeting.historyDidPause
+            settings.setHistoryPaused(true)
+            settings.setHistoryPaused(false)
+        }
         flow.pass(2, samples: tone(200, seconds: 2))
         flow.meeting.stop()
         await pollUntil { queue.items.first?.model.state == .finished }
@@ -654,6 +660,12 @@ private final class QuietInput: CaptureInputDriving {
 
     @Test func leftoversAreFinishedAndOneBadFileDoesntStopTheRest() async throws {
         let flow = Flow()
+        var withheld: [Bool] = []
+        let list = flow.meeting.list
+        flow.meeting.list = { url, note, paused in
+            withheld.append(paused)
+            list(url, note, paused)
+        }
         try flow.archive.appendPartial(samples: [0.1, 0.2], id: "a")
         try Data(repeating: 7, count: 100).write(to: flow.archive.partialURL(for: "b"))
         try flow.archive.appendPartial(samples: [0.3], id: "c")
@@ -663,6 +675,7 @@ private final class QuietInput: CaptureInputDriving {
 
         #expect(flow.listed.map(\.url.lastPathComponent) == ["a.wav", "c.wav"])
         #expect(flow.listed.map(\.note) == [MeetingController.leftoverNote, MeetingController.leftoverNote])
+        #expect(withheld == [true, true])
         #expect(flow.files == ["a.wav", "b.partial.wav", "c.wav"])
         #expect(flow.shows == 1)
     }

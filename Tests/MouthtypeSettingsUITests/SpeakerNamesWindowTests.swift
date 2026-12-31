@@ -255,8 +255,8 @@ private final class ComposingProbeWindow: NSWindow {
         // Count what the window's questions answer.
         let ask = try #require(queue.askToReplace)
         var answers: [String: [Bool]] = [:]
-        queue.askToReplace = { names, hasNotes, answer in
-            ask(names, hasNotes) {
+        queue.askToReplace = { names, hasNotes, hasNames, answer in
+            ask(names, hasNotes, hasNames) {
                 answers[names[0], default: []].append($0)
                 answer($0)
             }
@@ -276,7 +276,7 @@ private final class ComposingProbeWindow: NSWindow {
         #expect(queue.items.map(\.model.state) == [.finished, .finished] && queue.unsavedCount == 2)
         // Both count as cancelled, so both can be asked about again.
         var asked: [[String]] = []
-        queue.askToReplace = { names, _, _ in asked.append(names) }
+        queue.askToReplace = { names, _, _, _ in asked.append(names) }
         queue.retry(queue.items[0].id)
         queue.retry(queue.items[1].id)
         #expect(asked == [["one.wav"], ["two.wav"]])

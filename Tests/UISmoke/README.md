@@ -6,6 +6,8 @@ Settings window that doesn't open, or a dictation that doesn't get through to it
 
 ## What it covers
 
+Before granting Accessibility, CI runs a take with the real permission check and a blank TextEdit document. The transcript must reach the clipboard, the card must prompt for paste and the document must stay empty. The existing insertion test checks the same path after the grant.
+
 - The app launches and stays running. The tests wait for a ready marker (below), not just the status item, which is created before the history store opens.
 - On first run the "Set Up Mouthtype" window appears, or at least the status item does.
 - The Mouthtype window opens (through the `mouthtype://open` link, sent with the smoke environment so even a relaunch stays isolated, falling back to the status item's "Open Mouthtype" row),
