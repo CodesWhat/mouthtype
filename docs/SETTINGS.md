@@ -86,7 +86,9 @@ See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation beha
 
 ## Home
 
-Home shows how to start a take with your own shortcut, then lists your recent dictations in one list grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off). It shows the newest 50 takes, and **Show older takes** at the bottom adds 50 more each time. The page goes back to 50 when you close the window. **Search saved takes** filters across your whole retained history by words in the text or the app name. **Transcribe a file…** is at the top.
+Home shows how to start a take with your own shortcut, then lists your recent dictations by day, newest first. It shows the newest 50 takes, and **Show older takes** adds 50 more each time. The page goes back to 50 when you close the window. **Transcribe a file…** is at the top.
+
+Use **Search saved takes** to find a take by its words or app name. Use the menu beside it to pick a day, week, month or custom date range. You can also search with a question in English. See [Find an old take](USAGE.md#find-an-old-take).
 
 Beside the list are your words this week and today, your streak and the time saved, the same numbers as Stats. In a narrow window they're one line under the heading. A number with nothing behind it isn't shown. With nothing to show, the card keeps its place and says why, such as before your first take.
 
