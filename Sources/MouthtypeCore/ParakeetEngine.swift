@@ -139,7 +139,7 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
         let newManager = AsrManager(config: .default)
         var newDetector: VadManager?
         let loadTime = try await clock.measure {
-            let models = try await ModelKeeper.keeping(modelDirectory, pin: pin) { [directory] in
+            let models = try await ModelKeeper.keeping(modelDirectory, pin: pin, repairingFile: ModelNames.ASR.vocabularyFile) { [directory] in
                 try await AsrModels.load(from: directory, version: version)
             }
             try await newManager.loadModels(models)
