@@ -766,6 +766,8 @@ import Testing
         let audio = [recording(ids[0], minutes: 0), recording(ids[1], minutes: 60)]
         let gate = DownloadGate()
         let hold = TestCell(false)
+        let checked = TestCell<[[String]]>([])
+        let checkedOnMain = TestCell(false)
         // The next scan is held, so only the change itself can have altered the rows.
         let model = HomeLogModel(
             store: store,
@@ -777,6 +779,11 @@ import Testing
                     return found
                 }
             }, observing: false)
+        model.fetchSavedTextIDs = { store, ids in
+            checked.value.append(ids)
+            checkedOnMain.value = Thread.isMainThread
+            return try store.dictationIDsWithRawText(among: ids)
+        }
         watchSaved(model, store: store)
         model.purgeCenter = NotificationCenter()
         model.activate()
@@ -785,6 +792,8 @@ import Testing
         try store.pruneText(olderThan: base.addingTimeInterval(1_000))
         await waitUntil { model.takes.compactMap(\.rawText).count < 2 }
         #expect(model.takes.map(\.rawText) == ["new words", nil])
+        #expect(checked.value.map(Set.init) == [Set(ids)])
+        #expect(!checkedOnMain.value)
         model.deactivate()
         await gate.release()
     }

@@ -945,6 +945,22 @@ import Testing
         #expect(try store.dictationIDs(among: strangers).isEmpty)
     }
 
+    @Test func savedTextLookupAcrossChunksOmitsExpiredMissingAndUnrequestedRows() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = try start(store, at: Self.noon.addingTimeInterval(-60))
+        let first = try start(store), last = try start(store), unrequested = try start(store), noText = try start(store)
+        for id in [old, first, last, unrequested] {
+            try store.recordTranscription(
+                id, TranscriptionRecord(transcription: Transcription(text: "words", processingSeconds: 0.1, engineID: "test"), rawText: "words"))
+            try store.finish(id, status: .failed)
+        }
+        try store.pruneText(olderThan: Self.noon.addingTimeInterval(-30))
+        let missing = (0..<1_100).map { "no-row-\($0)" }
+        #expect(try store.dictationIDsWithRawText(among: [first, old, noText] + missing + [last, first]) == [first, last])
+        #expect(try store.dictationIDsWithRawText(among: []).isEmpty)
+    }
+
     @Test func clearHistoryDropsRowsThatCountTowardNothing() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

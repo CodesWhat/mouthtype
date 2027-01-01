@@ -558,6 +558,15 @@ public final class TranscriptStore: Sendable {
     /// The ids among `ids` that have a row. Looks up only what it is given, so a scan that found a few files in the archive
     /// doesn't read every id in the history.
     public func dictationIDs(among ids: [String]) throws -> Set<String> {
+        try dictationIDs(among: ids, requiringRawText: false)
+    }
+
+    /// Looks up raw text presence for cached recordings in a single read snapshot, without loading the transcripts.
+    public func dictationIDsWithRawText(among ids: [String]) throws -> Set<String> {
+        try dictationIDs(among: ids, requiringRawText: true)
+    }
+
+    private func dictationIDs(among ids: [String], requiringRawText: Bool) throws -> Set<String> {
         guard !ids.isEmpty else { return [] }
         return try pool.read { db in
             var found = Set<String>()
@@ -565,8 +574,9 @@ public final class TranscriptStore: Sendable {
             for start in stride(from: 0, to: ids.count, by: 500) {
                 let chunk = Array(ids[start..<min(start + 500, ids.count)])
                 let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                let clause = requiringRawText ? " AND raw_text IS NOT NULL" : ""
                 found.formUnion(
-                    try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE id IN (\(marks))", arguments: StatementArguments(chunk)))
+                    try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE id IN (\(marks))\(clause)", arguments: StatementArguments(chunk)))
             }
             return found
         }
