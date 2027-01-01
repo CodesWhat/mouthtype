@@ -158,10 +158,7 @@ enum SyncPreference {
             await end()
             guard areLibrariesInFolder, let store = makeStore() else { throw CloudError.unavailable }
             let transport = CloudTransport(store: store, folder: folder)
-            // `deleteAll` refuses another account too, but by then the memory would be gone.
-            if try await transport.isForAnotherAccount() { throw CloudError.accountChanged }
-            try await resetMemory(transport)
-            try await transport.deleteAll()
+            try await transport.deleteAll { try await self.resetMemory(transport) }
         }
     }
 

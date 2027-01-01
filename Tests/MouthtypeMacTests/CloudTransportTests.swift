@@ -916,6 +916,24 @@ private func wait(until condition: () async -> Bool) async throws {
         #expect(a.state != nil)
     }
 
+    @Test func aFailedMemoryResetLeavesTheOldZoneIdentityForRetry() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        let stateURL = a.stateURL, server = server
+        let state = try #require(a.state)
+        await #expect(throws: CloudError.unavailable) {
+            try await a.transport.deleteAll {
+                #expect(await !server.hasZone())
+                #expect(try String(contentsOf: stateURL, encoding: .utf8) == state)
+                throw CloudError.unavailable
+            }
+        }
+        #expect(a.state == state)
+        #expect(try await a.transport.send(many(1)).isEmpty)
+        try await a.transport.deleteAll()
+        #expect(a.state == nil)
+    }
+
     @Test func forgetLeavesICloudAlone() async throws {
         let a = Device(server)
         _ = try await a.transport.fetch()
