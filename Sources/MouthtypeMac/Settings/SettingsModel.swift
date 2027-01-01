@@ -23,6 +23,7 @@ struct InputChange {
     private let isRecording: @MainActor () -> Bool
     private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
+    @ObservationIgnored var onHistoryPaused: @MainActor () -> Void = {}
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
     private let onToneShortcutChanged: @MainActor () -> Void
@@ -70,6 +71,15 @@ struct InputChange {
     }
     private(set) var instructionDrafts: [String: InstructionDraft] = [:]
     @ObservationIgnored private var draftsStarted = 0
+    /// Counts the style edits that couldn't be saved. `appStylesError` can still show an earlier one's.
+    @ObservationIgnored private var refusedStyleEdits = 0
+    /// What's typed in the spoken send phrases field and not saved yet. Here and not in the view, so an import or sync waits for it.
+    var spokenSendDraft: String?
+    /// False while spoken send is off, which hides the field.
+    var hasSpokenSendDraft: Bool {
+        guard spokenSendEnabled, let spokenSendDraft else { return false }
+        return SendAfterInsertSettings.phrases(typed: spokenSendDraft) != spokenSendPhrases
+    }
     var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
     /// The editor whose row Style should open, after Keep Editing.
     var revealedInstructions: String?
@@ -87,16 +97,26 @@ struct InputChange {
             order: instructionDrafts[editor]?.order ?? draftsStarted)
     }
 
+    /// What's saved under `editor` changed. A changed draft stays, to be compared with the new text; an unchanged one goes.
+    func followSaved(_ editor: String, _ saved: String?) {
+        let draft = instructionDrafts[editor]
+        keepInstructions(editor, draft?.isChange == true ? draft?.text : nil, saved: saved, name: draft?.name)
+    }
+
     /// Forgets the drafts saving wouldn't change anything with, for `editor` or for all of them.
     func dropUnchangedDrafts(_ editor: String? = nil) {
+        if editor == nil, let draft = spokenSendDraft, SendAfterInsertSettings.phrases(typed: draft) == spokenSendPhrases {
+            spokenSendDraft = nil
+        }
         instructionDrafts = instructionDrafts.filter { $0.value.isChange || (editor != nil && $0.key != editor) }
     }
 
     /// Saves or clears what `editor` holds (nil clears) and drops its draft unless the save was refused. The box can't do this
     /// itself by watching what is saved: clearing can take the row, and the box with it.
     func commitInstructions(_ editor: String, _ text: String?, save: (String?) -> Void) {
+        let refused = refusedStyleEdits
         save(text)
-        if appStylesError == nil { instructionDrafts[editor] = nil }
+        if refusedStyleEdits == refused { instructionDrafts[editor] = nil }
     }
 
     /// The Style context whose tab holds `editor`'s row; nil when no row does, as for the box on the Cleanup tab.
@@ -173,9 +193,8 @@ struct InputChange {
     @ObservationIgnored private var translationGeneration = 0
     private(set) var audioRetention = AudioRetentionPolicy()
     private(set) var textRetention = TextRetentionAge.forever
-    /// The Settings modal's footer switch. Adds the Advanced page to its nav.
+    /// The Settings modal's Easy Reader switch.
     private(set) var easyReader = false
-    private(set) var advancedOptions = false
     /// Whether the main window's sidebar is hidden.
     private(set) var sidebarHidden = false
     private(set) var sounds: Bool
@@ -241,7 +260,7 @@ struct InputChange {
         missingTranslationSources: MissingTranslationSources = MissingTranslationSources(),
         onTranslateShortcutChanged: @escaping @MainActor () -> Void = {},
         home: HomeLogModel = HomeLogModel(observing: false),
-        stats: StatsModel = StatsModel(observing: false),
+        stats: StatsModel? = nil,
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
         customTransforms: CustomTransformEditor? = nil,
         openTranscribeWindow: @escaping @MainActor () -> Void = {}
@@ -254,6 +273,7 @@ struct InputChange {
         self.missingTranslationSources = missingTranslationSources
         self.onTranslateShortcutChanged = onTranslateShortcutChanged
         self.home = home
+        let stats = stats ?? StatsModel(observing: false, defaults: defaults)
         self.stats = stats
         self.spellings = spellings
         self.spellingSuggestions = spellingSuggestions
@@ -276,13 +296,6 @@ struct InputChange {
         self.isRecording = isRecording
         stats.achievements.toasts.isDictationBusy = isDictationBusy
         stats.achievements.toasts.isEditingSelection = isEditingSelection
-        stats.achievements.toasts.isCalibrating = { [weak stats] in
-            switch stats?.calibration.phase {
-            case .ready, .running: true
-            default: false
-            }
-        }
-        stats.achievements.toasts.observeCalibration()
         stats.achievements.toasts.playCue = playAchievementCue
         self.onQuietOtherAudioChanged = onQuietOtherAudioChanged
         self.onBoostSavedWordsChanged = onBoostSavedWordsChanged
@@ -311,6 +324,13 @@ struct InputChange {
         case spelling, phrase, customTransform
         /// Cleanup instructions, with where they are.
         case instructions(String)
+    }
+
+    /// A word, phrase or transform is open in its editor or has unsaved changes. For sync, which should leave the libraries alone
+    /// and hold its notices while this is true.
+    var isEditingLibrary: Bool {
+        spellings.map { $0.isEditing || $0.isDirty } == true || phrases.map { $0.isEditing || $0.isDirty } == true
+            || customTransforms.map { $0.isEditing || $0.isDirty } == true
     }
 
     /// The draft closing or quitting would lose, if any.
@@ -354,17 +374,16 @@ struct InputChange {
         return true
     }
 
-    /// Opens the Settings modal on `target`. Advanced falls back to General while the switch is off.
+    /// Opens the Settings modal on `target`.
     func openSettings(_ target: SettingsModalPage = .general) {
-        modalPage = target == .advanced && !advancedOptions ? .general : target
+        modalPage = target
         settingsQuery = ""
         settingsRevealed = nil
         settingsOpen = true
     }
 
-    /// Turns the Advanced switch on and opens the Settings modal at `row` there, for hints that point at it.
+    /// Opens the Settings modal at `row` on the Advanced page.
     func revealAdvanced(_ row: SettingID) {
-        setAdvancedOptions(true)
         openSettings(.advanced)
         settingsRevealed = row
     }
@@ -401,25 +420,17 @@ struct InputChange {
         }
     }
 
-    /// Opens the page a search result is on and shows its row, turning Advanced on for a result that lives there.
+    /// Opens the page a search result is on and shows its row.
     func chooseSetting(_ entry: SettingEntry) {
         settingsQuery = ""
-        if entry.page == .advanced, !advancedOptions { setAdvancedOptions(true) }
         if let page = entry.page { modalPage = page }
         settingsRevealed = entry.anchor
     }
 
     func selectModal(_ target: SettingsModalPage) {
-        guard target != .advanced || advancedOptions else { return }
         modalPage = target
         settingsQuery = ""
         settingsRevealed = nil
-    }
-
-    func setAdvancedOptions(_ enabled: Bool) {
-        defaults.set(enabled, forKey: Self.advancedOptionsKey)
-        advancedOptions = enabled
-        if !enabled, modalPage == .advanced { modalPage = .general }
     }
 
     static let easyReaderKey = "settingsEasyReader"
@@ -435,8 +446,6 @@ struct InputChange {
         sidebarHidden = hidden
         defaults.set(hidden, forKey: Self.sidebarHiddenKey)
     }
-
-    static let advancedOptionsKey = "settingsAdvancedOptions"
 
     /// True when it is fine to leave the current page or close the window: there is no unsaved draft, or the user chose to discard it.
     func resolveDraft(_ exit: DraftExit, discard: Bool = true) -> Bool {
@@ -675,7 +684,6 @@ struct InputChange {
         // The window becoming key lands here, after the script may have been fixed in another app.
         dictationHook.recheck()
         easyReader = defaults.bool(forKey: Self.easyReaderKey)
-        advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         sidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
         audioRetention = AudioRetentionPreference.load(defaults)
         textRetention = TextRetentionPreference.load(defaults)
@@ -697,10 +705,13 @@ struct InputChange {
         mouseTrigger = MouseTriggerPreference.current(defaults)
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
-        if savedLanguage != dictationLanguage {
-            dictationLanguage = savedLanguage
-            onDictationLanguageChanged(savedLanguage)
-        }
+        let savedList = DictationLanguageSetting.candidates(defaults: defaults)
+        // The list matters to the engine only where it decides whether Whisper is needed, so other list changes tell nobody.
+        let engineChanged = savedLanguage.usesWhisper(candidates: savedList) != dictationLanguage.usesWhisper(candidates: autoDetectLanguages)
+        let languageChanged = savedLanguage != dictationLanguage
+        dictationLanguage = savedLanguage
+        autoDetectLanguages = savedList
+        if languageChanged || engineChanged { onDictationLanguageChanged(savedLanguage) }
         fontOverrides = TextFontOverrides.load(defaults)
         FontRegistry.ensureRegistered()
         fontFamilies = FontFamilyCache.families()
@@ -784,7 +795,10 @@ struct InputChange {
             try current.save(to: defaults)
             appStyles = current
             appStylesError = nil
-        } catch { appStylesError = error.localizedDescription }
+        } catch {
+            appStylesError = error.localizedDescription
+            refusedStyleEdits += 1
+        }
     }
 
     /// Setting the tone keeps the rule's cleanup level; nil is "Use default" and drops the rule once neither is set.
@@ -868,7 +882,7 @@ struct InputChange {
 
     func addApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier else {
-            appStylesError = "That application has no readable bundle identifier."
+            appStylesError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         let appName =
@@ -945,6 +959,7 @@ struct InputChange {
     func setHistoryPaused(_ paused: Bool) {
         HistoryPauseSetting.set(paused, in: defaults)
         historyPaused = paused
+        if paused { onHistoryPaused() }
     }
 
     func setContextNames(_ enabled: Bool) {
@@ -966,8 +981,6 @@ struct InputChange {
         AudioRetentionPreference.setSize(value, in: defaults)
         audioRetention = AudioRetentionPreference.load(defaults)
     }
-    func setLowercaseStarts(_ enabled: Bool) { update { $0.style.capitalisation = enabled ? .lowercase : .sentence } }
-    func setDropFinalStop(_ enabled: Bool) { update { $0.style.endingPunctuation = enabled ? .dropFinalFullStop : .keep } }
     func setChunks(_ enabled: Bool, bundleID: String) {
         PasteSettings.setChunks(enabled, bundleID: bundleID, defaults: defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
@@ -1019,7 +1032,7 @@ struct InputChange {
 
     func addTypedDeliveryApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            typedDeliveryError = "That application has no readable bundle identifier."
+            typedDeliveryError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         typedDeliveryError = nil
@@ -1055,7 +1068,7 @@ struct InputChange {
 
     func addFormattedPasteApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            formattedPasteError = "That application has no readable bundle identifier."
+            formattedPasteError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         formattedPasteError = nil
@@ -1080,7 +1093,22 @@ struct InputChange {
         spokenToneEnabled = enabled
     }
 
+    /// The switch in Settings. Turning it off saves what was typed, as leaving the field does.
+    func switchSpokenSend(_ enabled: Bool) {
+        if !enabled { commitSpokenSendDraft() }
+        setSpokenSendEnabled(enabled)
+    }
+
+    /// Saves what's typed in the spoken send phrases field, if anything is.
+    func commitSpokenSendDraft() {
+        guard let draft = spokenSendDraft else { return }
+        setSpokenSendPhrases(draft)
+        spokenSendDraft = nil
+    }
+
+    /// What an import or sync calls. Turning it off drops what was typed, or that would show over a value that arrives meanwhile.
     func setSpokenSendEnabled(_ enabled: Bool) {
+        if !enabled { spokenSendDraft = nil }
         SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
         spokenSendEnabled = enabled
     }
@@ -1109,7 +1137,7 @@ struct InputChange {
 
     func addSendAfterInsertApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            sendAfterInsertError = "That application has no readable bundle identifier."
+            sendAfterInsertError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         sendAfterInsertError = nil
@@ -1117,7 +1145,9 @@ struct InputChange {
     }
 
     func setLevel(_ level: CleanupLevel) { update { $0.level = level } }
-    func setTone(_ tone: StylePreset) { update { $0.style = tone.options } }
+    func setTone(_ tone: StylePreset) { setDefaultTone(tone.options) }
+
+    func setDefaultTone(_ options: StyleOptions) { update { $0.style = options } }
     func setFillers(_ value: Bool) { update { $0.fillers = value } }
     func setSpokenCommands(_ value: Bool) { update { $0.spokenCommands = value } }
     func setNumbers(_ value: Bool) { update { $0.numbers = value } }

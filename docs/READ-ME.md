@@ -1,4 +1,4 @@
-# Mouthtype 0.14.0
+# Mouthtype 0.15.0
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,13 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.15.0
+
+- Record a meeting from the menu and get a transcript with speaker labels. Make notes adds a summary and action items with the Thorough model. Open saved transcripts and notes from the Meetings menu. [Record a meeting](MEETINGS.md)
+- Give speakers names in the Transcribe File window. The names appear in the transcript and exports and are saved with meetings. [Name speakers](FILE-TRANSCRIPTION.md#name-speakers)
+- Turn on iCloud sync in Settings > Mac to share spellings, phrases, transforms, Style rules and many settings with your other Macs. Your history, recordings, stats and trophies stay on each Mac. [iCloud sync](SETTINGS.md#icloud-sync)
+- Filter history by date or type an English question to find takes with words from it. Settings has fewer switches, and Advanced is always visible.
 
 ## What changed in 0.14.0
 
@@ -145,9 +152,6 @@ The [changelog](https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md) h
 - Added: Support Mouthtype links in the menu bar menu and the About panel.
 - Fixed: Profanity cleanup no longer reads "back there to be" as a "there is" sentence.
 
-> [!NOTE]
-> The trophy shelf and toast with VoiceOver, and the support links in a live default browser, are unverified on a device. The 0.11.0 gaps below also remain.
-
 ## What changed in 0.11.0
 
 - Added: Edit Selection by Voice. Select text, speak one instruction and review the result before it replaces the selection. Start it from the Edit Selection by Voice menu item, or set an optional shortcut on the Transforms page (the shortcut is off by default). The audio and text aren't saved; Accept logs only the process ID, selection range and replacement length at info level, never the text.
@@ -155,16 +159,10 @@ The [changelog](https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md) h
 - Changed: Speech recognition uses FluidAudio 0.18.0.
 - Fixed: Transform Selection checks the target app's own focus before Accept, and profanity cleanup no longer treats a locative "there" as a subject.
 
-> [!NOTE]
-> Voice edit after its final review fixes, voice edit and typing calibration with VoiceOver, and FluidAudio 0.18 on real speech, including long takes, are unverified on a device. The 0.10.0 gaps below also remain.
-
 ## What changed in 0.10.0
 
 - Added: Search retained transcripts and app names from Home, including older takes. Play or stop retained audio without changing retention settings. Playback stops before a new recording starts.
 - Fixed: Delivery-card accessibility labels and actions for Copy, Undo and Dismiss, and clear verb meanings in Formal cleanup.
-
-> [!NOTE]
-> Speaker playback, VoiceOver, fresh installation, Bluetooth/USB microphones, live-app Press Return and fluent non-English speech remain unverified on a device. Automated tests and offscreen renders are the available evidence.
 
 ## What changed in 0.9.1
 
@@ -173,18 +171,12 @@ The first Press Return after inserting in a listed Electron app now works.
 - Fixed: The first dictation after opening a listed Electron app like the Claude desktop app can now press Return too, because Mouthtype waits briefly for the app's accessibility to come up.
 - Changed: Updated Sparkle, the updater, from 2.10.0 to 2.10.1. It fixes an update that could install before the app quit when Mouthtype sits in a folder with an NFC Unicode name, and it improves update feed parsing and translations.
 
-> [!NOTE]
-> Press Return after inserting, in terminals and Electron apps too, was checked with unit tests and offscreen renders only, never in a live app. Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. Japanese, Hindi and Tamil, their 1.6 GB model download and every other non-English language were checked with renders and synthetic speech only. See the known limits.
-
 ## What changed in 0.9.0
 
 Press Return after inserting now works in more apps.
 
 - Changed: Press Return after inserting now works in terminals you add (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca). They can't confirm a paste, so Mouthtype presses Return a moment after it without checking, never in password fields, after a recovered take, or if you typed or clicked after the paste. Settings shows a note on those rows.
 - Changed: Press Return after inserting now works in Electron apps like the Claude desktop app even with context names off. Mouthtype turns on their accessibility when a recording starts in a listed app, so it can confirm the paste.
-
-> [!NOTE]
-> Press Return after inserting, in terminals and Electron apps too, was checked with unit tests and offscreen renders only, never in a live app. Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. Japanese, Hindi and Tamil, their 1.6 GB model download and every other non-English language were checked with renders and synthetic speech only. See the known limits.
 
 ## What changed in 0.8.0
 
@@ -193,9 +185,6 @@ Press Return after inserting, plus a Formal cleanup fix.
 - Added: A Press Return after inserting list in Settings > Advanced. Add an app and Mouthtype presses Return once after a dictation lands there. It starts empty, so nothing is sent until you add an app. It sends only when it can confirm through accessibility that the text landed in the same field within about two seconds, you haven't typed or clicked since, and no new recording has started. It never sends in password fields or secure input, or for recovered or interrupted takes or Paste Last. Apple Terminal can't confirm a paste, so it never sends there. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet.
 - Fixed: Formal cleanup no longer drops a swear word used as a verb in one narrow case: after he, she or I with a form of "be" (including he's, she's and I'm) and before a word for people such as women, men or guys. It now becomes "sleeping with".
 
-> [!NOTE]
-> Press Return after inserting was checked with unit tests and offscreen renders only, never in a live app. Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. Japanese, Hindi and Tamil, their 1.6 GB model download and every other non-English language were checked with renders and synthetic speech only. See the known limits.
-
 ## What changed in 0.7.0
 
 Japanese, Hindi and Tamil dictation in Beta, plus selected-text and dictionary fixes.
@@ -203,9 +192,6 @@ Japanese, Hindi and Tamil dictation in Beta, plus selected-text and dictionary f
 - Added: Dictation in Japanese, Hindi and Tamil, marked Beta in Settings. They use the multilingual Whisper Turbo model, a separate 1.6 GB download. Live words are unavailable whenever Whisper Turbo is used, including English takes in an Auto-detect set that contains them. Auto-detect candidate sets can include them. A take, a Setup test take or a file import keeps its starting language if Settings changes mid-take.
 - Changed: The website typing speed test has a Start typing button and a 3-2-1 countdown.
 - Fixed: Selected-text cleanup applies the website tone, then the app tone, then the global tone, and reads the selection off the main thread with a timeout. Also punctuation near a saved multiword term, cleanup timeout fallbacks that skipped saved phrases, dictionary rule usage counts with boundary apostrophes, and the streak when travel moves the local date backward.
-
-> [!NOTE]
-> Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. Japanese, Hindi and Tamil, their 1.6 GB model download and every other non-English language were checked with renders and synthetic speech only. See the known limits.
 
 ## What changed in 0.6.0
 
@@ -219,9 +205,6 @@ Dictation in 25 languages, a mouse-button trigger, dictionary import and export,
 - Added: Website favicons in the Style lists, a Microphone page in Settings, and a Homebrew cask (`brew install --cask codeswhat/tap/mouthtype`).
 - Changed: Names on screen is on by default. Releases are built in a repeatable mode.
 
-> [!NOTE]
-> Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. Speech in languages other than English and the new screens were checked with renders and synthetic voices only. See the known limits.
-
 ## What changed in 0.5.0
 
 Faster launch, dictation and Thorough cleanup, plus spoken slash commands for coding apps.
@@ -232,9 +215,6 @@ Faster launch, dictation and Thorough cleanup, plus spoken slash commands for co
 - Added: The first-install download is a notarized DMG. Updates still use the ZIP.
 - Changed: Launch and dictation are faster, and Thorough cleanup caches the unchanging part of its prompt between takes. The cleanup model unloads after 10 minutes without use and reloads on your next take.
 - Fixed: Fn remap repairs, signal quits, paste into another process's field, cleanup of dictated quotes, and the sidebar ring on arrow-key selection. See the changelog for the full list.
-
-> [!NOTE]
-> Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. See the known limits.
 
 ## What changed in 0.4.0
 
@@ -249,9 +229,6 @@ Mouthtype is now one redesigned window, with automation and Transform Selection 
 - Added: With Boost my saved words on, an optional setting adds code names from VS Code, Cursor, Xcode and Terminal for one take.
 - Changed: Quiet other audio is on by default, and stays off if you turned it off before.
 
-> [!NOTE]
-> Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release. See the known limits.
-
 ## What changed in 0.3.0
 
 Home gets your recent takes and stats, and saved spellings get suggestions.
@@ -261,9 +238,6 @@ Home gets your recent takes and stats, and saved spellings get suggestions.
 - Added: High scores on the Stats page show your fastest speed, biggest day, longest streak and longest take, each with its date. Everything is worked out on your Mac from your own history, and takes from secure fields are never counted.
 - Added: Saved spellings now suggest spellings from your recent takes: names it keeps mishearing, brand names that come out lowercase, and words that get split apart, each with examples. Add, Remove or Dismiss a suggestion, and Undo right after. It also flags saved heard forms that rewrite everyday words.
 - Changed: In Settings, with Keyboard navigation on, the page scrolls to follow <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd>.
-
-> [!NOTE]
-> Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release.
 
 ## What changed in 0.2.0
 
@@ -276,9 +250,6 @@ Transform Selection chips, optional boosted recognition and per-rule cleanup lev
 - Changed: Saved spellings warn when a heard form is an everyday word, like "win", and those aren't used as boost hints.
 - Changed: In Settings, <kbd>Tab</kbd> reaches the page controls with macOS Keyboard navigation on, <kbd>Shift</kbd>+<kbd>Tab</kbd> steps back, and sidebar rows show focus.
 - Fixed: The Appearance preview offers Light and Dark, and Glass no longer judges itself against Apple's placeholder picture when your wallpaper is a live one.
-
-> [!NOTE]
-> Fresh installation, VoiceOver, and Bluetooth and USB microphones weren't verified on a device for this release.
 
 ## Earlier candidates
 
@@ -346,7 +317,7 @@ Open **Settings…** to change the dictation shortcut, recording behavior, sound
 | Quiet other audio | General | Off, Lower or Mute, on supported output devices. Mute is the default from 0.4.0, and it stays Off for anyone who turned it off. |
 | Live words | General | Optional and off by default. Shows provisional words above the pill. |
 | Writing | Style | Cleanup level, global tone, saved spellings, phrases and optional per-app and website rules. |
-| Appearance | Appearance | Classic/Hi-Fi, Hi-Fi sizing and fonts. |
+| Appearance | Appearance | Pill style (Classic, Glass, Matrix, Minimal, Hi-Fi or Notch), pill size and position, and fonts. |
 | Health | Settings > Health | Model, permission and input status. |
 | Advanced | Settings > Advanced | The set-once options. |
 
@@ -384,7 +355,7 @@ Live words finishes through full transcription and inserts once. Preview work is
 - Website domains include subdomains; the most specific domain wins before the app rule and the default when the browser exposes its document URL. Missing URL support falls back, and URLs are not retained.
 - Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
 - Saved spellings supports Import CSV with name or heard,written headers. Review the preview and confirm before applying; malformed or conflicting rows block the import. More… also imports from Wispr Flow, VoiceInk, FluidVoice, TypeWhisper, Aqua Voice and plain word lists, and exports the Dictionary as CSV.
-- Formal removes swear words used as exclamations or emphasis at Basic, Fast and Thorough (Off bypasses cleanup). Thorough also swaps a swear noun for a plain word, while Basic and Fast only remove exclamations and emphasis; tone does not otherwise authorize paraphrasing.
+- Formal drops swearing used for emphasis and swaps swear nouns and verbs for a plain word, at Basic, Fast and Thorough (Off bypasses cleanup). Tone does not otherwise authorize paraphrasing.
 - Default appearance stays simple; Override individual fonts reveals independent Heading, Body and Readout choices.
 
 ## Clean selected text
@@ -401,13 +372,13 @@ Check the original field after Accept. See [writing tools](https://docs.mouthtyp
 
 ## Transcribe an audio file
 
-Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
+Choose **Transcribe File…** in the menu (it opens the Transcribe File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
 
 - Preparing and Transcribing show actual work stages.
-- Cancel, or close the Transcribe Audio File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
-- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try Again** puts it back in line.
-- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
-- **Clear Finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
+- Cancel, or close the Transcribe File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
+- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try again** puts it back in line.
+- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save all…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
+- **Clear finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
 Finish any dictation, selected-text editing or recovery before importing; new recording and recovery wait while a file is running or cancelling. While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.
@@ -444,7 +415,7 @@ The source archive at https://mouthtype.app/source includes `tools/linux-desktop
 - Delivery is recovery-only until you choose to paste. A config written by `setup_speech.py` turns Basic cleanup on; the client's own default with no `cleanup` key is off.
 - The plugin installer enables a login service unless you pass `--no-autostart`.
 - Linux has no live word previews, and its Thorough model is Qwen3 4B, not the Mac model.
-- The install checklist is at https://mouthtype.app/linux/agent-install.md.
+- The install checklist is at https://raw.githubusercontent.com/CodesWhat/mouthtype/main/website/public/linux/agent-install.md.
 
 Follow that README to install the launcher into a chosen prefix and run `tools/linux-desktop/setup_speech.py` with a new destination outside the checkout. Preparation downloads the pinned speech archive, verifies its hashes and installs pinned binary packages into a dedicated environment. It does not record, load models, register shortcuts, modify compositor configuration or start a service. Start the foreground service explicitly afterward. Recovery-only delivery is the default and makes no clipboard or key changes; automatic typing is an explicit opt-in with documented compositor/field limitations.
 
@@ -455,7 +426,7 @@ Cleanup is off when the config has no `cleanup` key (`setup_speech.py` writes `b
 
 ## Local data and removal
 
-History, dictionary, settings and recordings are stored on your Mac. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
+History, dictionary, settings and recordings are stored on your Mac. If you turn on [iCloud sync](SETTINGS.md#icloud-sync), your dictionary and many settings are also copied to your private iCloud. History and recordings aren't. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
 - In **Settings > Advanced > History and storage**, choose 1, 7, 14, 30 or 90 days, or No age limit, plus a 2 GB or 10 GB limit. Defaults stay 90 days and 2 GB.
 - Mouthtype applies the current limits at launch and about every six hours while idle, to files in the current archive. Recovery recordings and recordings without a History row follow the same limits after 30 days. Recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.

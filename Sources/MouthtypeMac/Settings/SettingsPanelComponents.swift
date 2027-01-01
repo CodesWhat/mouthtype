@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Settings panel's own pieces, sized as drawn: ruled rows on the panel itself with a 164 x 36 control column. The window pages keep
+// The Settings panel's own pieces: ruled rows on the panel itself with a 204 x 36 control column. The window pages keep
 // the card components in `Design/DesignComponents.swift`.
 
 /// Type and control sizes, larger with Easy Reader on.
@@ -9,7 +9,7 @@ extension DesignReading {
     var panelDetail: CGFloat { enlarged ? 15 : 13 }
     var panelHeading: CGFloat { enlarged ? 19 : 16 }
     var panelTitle: CGFloat { enlarged ? 32 : 28 }
-    static let controlWidth: CGFloat = 164
+    static let controlWidth: CGFloat = 204
     static let controlHeight: CGFloat = 36
 }
 
@@ -70,16 +70,22 @@ struct SettingsRow<Controls: View>: View {
     var key: String?
     var info: String?
     var infoIdentifier = ""
+    /// Drawn in place of the catalog's detail, for a line that changes while the page is open.
+    var liveDetail: String?
+    /// A second line under it, never in the failure tone.
+    var note: String?
     @ViewBuilder var controls: () -> Controls
 
     init(
-        _ id: SettingID, key: String? = nil, info: String? = nil, infoIdentifier: String = "",
+        _ id: SettingID, key: String? = nil, info: String? = nil, infoIdentifier: String = "", detail: String? = nil, note: String? = nil,
         @ViewBuilder controls: @escaping () -> Controls
     ) {
         self.id = id
         self.key = key
         self.info = info
         self.infoIdentifier = infoIdentifier
+        liveDetail = detail
+        self.note = note
         self.controls = controls
     }
 
@@ -117,17 +123,21 @@ struct SettingsRow<Controls: View>: View {
             if let key {
                 HStack(spacing: 9) {
                     DesignKbd(key)
-                    detail(entry.detail)
+                    detail(entry)
                 }
                 .padding(.top, 7).padding(.bottom, 3)
-            } else if !entry.detail.isEmpty {
-                detail(entry.detail)
+            } else if !(liveDetail ?? entry.detail).isEmpty {
+                detail(entry)
+            }
+            if let note {
+                Text(note).font(DesignFont.sans(reading.panelDetail)).foregroundStyle(reading.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private func detail(_ text: String) -> some View {
-        Text(text).font(DesignFont.sans(reading.panelDetail)).foregroundStyle(reading.secondary)
+    private func detail(_ entry: SettingEntry) -> some View {
+        Text(liveDetail ?? entry.detail).font(DesignFont.sans(reading.panelDetail)).foregroundStyle(entry.failed ? DesignPalette.danger : reading.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -199,16 +209,17 @@ struct SettingsToggleRow: View {
     }
 }
 
-/// The 164 x 36 box a popup or menu sits in.
+/// The 204 x 36 box a popup or menu sits in. One line: a long name, such as a device's, is cut in the middle.
 private struct SettingsMenuLabel: View {
     @Environment(\.designReading) private var reading
     let text: String
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
+            // The slight scale keeps the longest built-in choice whole with Easy Reader on.
             Text(text).font(DesignFont.sans(reading.panelName - 1)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+                .lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.9)
+            Spacer(minLength: 6)
             Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(reading.secondary)
         }
         .padding(.leading, 11).padding(.trailing, 9).padding(.vertical, 4)
@@ -228,6 +239,7 @@ struct SettingsMenu<Content: View>: View {
     var body: some View {
         Menu(content: content) { SettingsMenuLabel(text: title) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help(title)
     }
 }
 
@@ -248,21 +260,25 @@ struct SettingsPopup<Value: Hashable>: View {
             SettingsMenuLabel(text: current)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help(current)
         .accessibilityLabel(title).accessibilityValue(current)
     }
 }
 
-/// A button filling the control column, growing only for a label that needs more.
+/// A button filling the control column, growing only for a label that needs more. Two that share a row each start at half of it.
 struct SettingsButtonStyle: ButtonStyle {
     @Environment(\.designReading) private var reading
     @Environment(\.isEnabled) private var isEnabled
+    private let paired: Bool
+
+    init(paired: Bool = false) { self.paired = paired }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(DesignFont.sans(reading.panelName - 1, .medium))
             .foregroundStyle(configuration.role == .destructive ? DesignPalette.danger : DesignPalette.ink)
             .padding(.horizontal, 13)
-            .frame(minWidth: DesignReading.controlWidth, minHeight: DesignReading.controlHeight)
+            .frame(minWidth: paired ? (DesignReading.controlWidth - 8) / 2 : DesignReading.controlWidth, minHeight: DesignReading.controlHeight)
             .background(RoundedRectangle(cornerRadius: 8).fill(configuration.isPressed ? DesignPalette.sel : DesignPalette.surface))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -272,4 +288,5 @@ struct SettingsButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == SettingsButtonStyle {
     static var settings: SettingsButtonStyle { SettingsButtonStyle() }
+    static var settingsPair: SettingsButtonStyle { SettingsButtonStyle(paired: true) }
 }

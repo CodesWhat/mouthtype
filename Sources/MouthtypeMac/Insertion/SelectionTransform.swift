@@ -18,14 +18,14 @@ extension SelectionTransforming {
 
 enum TransformAvailability {
     /// A transform needs the downloaded Thorough model. Nothing is downloaded or loaded just to preview a transform.
-    static func reason(for state: CleanerState, modelName: String) -> String? {
+    static func reason(for state: CleanerState) -> String? {
         switch state {
         case .absent:
-            return "AI transforms need the \(modelName) cleanup model. Download it in Settings, then try again."
+            return "AI transforms need the Thorough model. Choose Thorough under Style, Cleanup tab, and download it. You can switch back afterward."
         case .downloading:
-            return "\(modelName) is still downloading."
+            return "The Thorough model is still downloading."
         case let .failed(message):
-            return "\(modelName) couldn’t load: \(message)"
+            return "The Thorough model couldn’t load: \(message)"
         case .loading, .unloaded, .ready:
             return nil
         }
@@ -37,7 +37,7 @@ struct TransformModelStatus: Equatable {
     var state: CleanerState
     var modelName: String
 
-    var unavailableReason: String? { TransformAvailability.reason(for: state, modelName: modelName) }
+    var unavailableReason: String? { TransformAvailability.reason(for: state) }
     var isReady: Bool { unavailableReason == nil }
 
     var stateWord: String {

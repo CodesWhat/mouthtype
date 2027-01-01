@@ -129,6 +129,28 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(corpus.CorpusError):
             self.run_fetch(manifest, rows, self.audio_for)
 
+class ExtraSetTests(unittest.TestCase):
+    def test_committed_ami_manifest_is_pinned(self):
+        manifest = json.loads(corpus.AMI_MANIFEST_PATH.read_text())
+        clips = corpus.validate_manifest(manifest)
+        self.assertEqual(len(clips), corpus.AMI_PAGES * corpus.AMI_PER_PAGE)
+        self.assertEqual(len(manifest["revision"]), 40)
+        self.assertTrue(all(isinstance(clip["row"], int) for clip in clips))
+
+    def test_silence_set_is_deterministic_with_empty_references(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            corpus.make_silence(Path(first))
+            corpus.make_silence(Path(second))
+            names = sorted(path.name for path in Path(first).iterdir())
+            self.assertEqual(len(names), 38)
+            for name in names:
+                data = (Path(first) / name).read_bytes()
+                self.assertEqual(data, (Path(second) / name).read_bytes())
+                if name.endswith(".txt"):
+                    self.assertEqual(data.strip(), b"")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,10 +1,12 @@
 # Privacy and data
 
-Mouthtype is built to keep your voice and text on your Mac. This page covers where things live and the few things that touch the network.
+Mouthtype is built to keep your voice and text on your Mac, unless you turn on iCloud sync for some of that text. This page covers where things live and the few things that touch the network.
 
 ## What stays on your Mac
 
 Recognition and cleanup run on your Mac, and your history, dictionary, settings and recordings are stored there. [Scripts and other programs you connect](#scripts-and-mcp-clients) can receive transcripts. Automation URLs carry a command and a page name, never text or audio.
+
+[iCloud sync](../SETTINGS.md#icloud-sync) is off unless you turn it on. It copies your spellings, phrases, custom transforms, Style rules and many settings to your own private iCloud database. History, audio, stats and trophies don't sync. [Where it's kept](../SETTINGS.md#where-its-kept) says what's encrypted.
 
 ## Where the data lives
 
@@ -14,9 +16,14 @@ The data directory is `~/Library/Application Support/Mouthtype`.
 | --- | --- |
 | `mouthtype.sqlite` | Your history. |
 | `audio/` | Recordings, next to the database. |
+| `meetings/audio/` | [Meeting recordings](../MEETINGS.md). They stay until you delete them or clear history. |
+| `meetings/text/` | Meeting transcripts and notes. They stay as long as their recordings. |
 | `dictionary.json` | Your spellings. |
-| `phrases.json` | Your transforms. |
+| `phrases.json` | Your phrases. |
+| `custom-transforms.json` | Your custom transforms. |
 | `dismissed-suggestions.json` | Dismissed suggestions. |
+| `sync-memory.json`, `sync-memory-settings.json` | A copy of what iCloud sync last agreed on, if you've used it. |
+| `sync-cloud.json` | Which iCloud data this Mac syncs with. |
 
 > [!WARNING]
 > Don't delete the data folder when upgrading. Mouthtype doesn't encrypt its database, recordings or backups.
@@ -64,13 +71,13 @@ Text history is kept forever unless you choose a limit. Recordings are pruned by
 
 Details are in [saved audio](../AUDIO-RETENTION.md).
 
-Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
+Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe File stays where it is and isn't part of the archive.
 
 ## Importing history
 
 **Settings → Advanced → History and storage → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them too: an imported take older than the limit is deleted outright, since there's nothing else to keep it for.
 
-To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear History…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
+To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear history…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
 
 ## Deleting a take
 
@@ -86,15 +93,18 @@ On Home, right-click the take, choose **Delete this take** and confirm on the ro
 
 **Pause History** in the menu, or **Settings → Advanced → History and storage → Pause history**, stops new takes from keeping anything they said. The take is still dictated and pasted. Its row keeps the word count, time and app so Stats, streaks and trophies count it, but not the text, the saved audio, the page title or the website. There is no Home entry, no search hit and no export for it, and Mouthtype doesn't offer to learn a spelling from it. A take interrupted while paused can't be recovered, because no audio was saved. Pause stays on, across launches, until you turn it off. It applies to the next take you start and leaves existing history alone. Paste Last Take still has the last text until you quit.
 
+While paused, a [meeting](../MEETINGS.md) saves no transcript or notes either. Its recording is still kept.
+
 ## Clearing history
 
-**Settings → Advanced → History and storage → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+**Settings → Advanced → History and storage → Clear history…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. It removes every meeting recording with its transcript and notes too, and is refused while a meeting records. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 
 - **Model downloads.** The speech model and detector on first launch, the optional Fast and Thorough cleanup models when you ask, and a roughly 100 MB extra model the first time you turn on Boost saved words (off by default). These need internet access.
 - **Translation languages.** If you set up Translate a take, macOS downloads the language from Apple when you ask.
 - **Website icons.** When you add a website to a Style list, Mouthtype asks that site, or its subdomains, for its home page and icon. The server sees ordinary request details, including your IP address and the `Mouthtype` User-Agent. Built-in sites make no icon requests.
+- **iCloud sync.** Off by default. When on, it sends what's listed under [iCloud sync](../SETTINGS.md#icloud-sync) to your private iCloud and gets your other Macs' changes.
 - **Update checks.** On by default and switchable in Settings → Mac. They and update downloads go over HTTPS, include no transcripts or recordings, and anonymous system profiling is disabled. Installation is always your choice.
 
 Ordinary request metadata is visible to the hosting providers, like any download.

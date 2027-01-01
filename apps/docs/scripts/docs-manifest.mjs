@@ -62,6 +62,12 @@ export const pages = [
     description: "Turn audio and video files into raw text, entirely on your Mac.",
   },
   {
+    src: "docs/MEETINGS.md",
+    dest: "meeting-recording",
+    title: "Record a meeting",
+    description: "Record a call or meeting on your Mac and get a transcript with speakers.",
+  },
+  {
     src: "docs/guides/automation.md",
     dest: "automation/index",
     title: "Automation",
@@ -200,6 +206,7 @@ export const rootPages = [
   "dictionary",
   "transforms",
   "transcribe-audio-files",
+  "meeting-recording",
   "automation",
   "editor-hints",
   "appearance",
@@ -223,6 +230,7 @@ export const folders = {
     title: "Reference",
     pages: [
       "settings",
+      "languages",
       "spoken-commands",
       "known-limits",
       "security",

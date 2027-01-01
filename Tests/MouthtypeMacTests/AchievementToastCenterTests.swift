@@ -1,6 +1,5 @@
 import Foundation
 import MouthtypeTestSupport
-import Observation
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -9,7 +8,6 @@ import MouthtypeCore
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     var busy = false
     var editing = false
-    var calibrating = false
     var reduceMotion = false
     var cues = 0
     var announcements: [String] = []
@@ -35,7 +33,6 @@ import MouthtypeCore
         let center = AchievementToastCenter(store: AchievementStore(defaults: defaults), clock: { box.now }, autoSchedule: false)
         center.isDictationBusy = { box.busy }
         center.isEditingSelection = { box.editing }
-        center.isCalibrating = { box.calibrating }
         center.reduceMotion = { box.reduceMotion }
         center.playCue = { box.cues += 1 }
         center.announce = { box.announcements.append($0) }
@@ -81,7 +78,7 @@ import MouthtypeCore
         #expect(center.current != nil && box.cues == 1)
     }
 
-    @Test func voiceEditAndCalibrationHoldItBackWithNoCue() {
+    @Test func voiceEditHoldsItBackWithNoCue() {
         let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
@@ -90,10 +87,6 @@ import MouthtypeCore
         center.ingest([entry("four_figures")])
         #expect(center.current == nil && center.hasQueued && box.cues == 0)
         box.editing = false
-        box.calibrating = true
-        center.poll()
-        #expect(center.current == nil && box.cues == 0)
-        box.calibrating = false
         center.poll()
         #expect(center.current != nil && box.cues == 1)
     }
@@ -232,24 +225,6 @@ import MouthtypeCore
         #expect(center.current == nil && !center.hasQueued)
     }
 
-    @Test func calibrationHoldsTheGateWithoutPollingAndWakesWhenItEnds() async {
-        let defaults = isolated()
-        let phase = CalibrationFlag()
-        phase.active = true
-        let box = Box()
-        let center = center(box, defaults)
-        center.isCalibrating = { phase.active }
-        center.observeCalibration()
-        center.windowIsKey = true
-        center.ingest([entry("four_figures")])
-        #expect(center.current == nil && center.hasQueued)
-        // Held by calibration alone: no retry timer is asked for.
-        #expect(center.lastWake == nil)
-        phase.active = false
-        for _ in 0..<20 where center.current == nil { await Task.yield() }
-        #expect(center.current != nil && box.cues == 1)
-    }
-
     @Test func dictationBusyStillRetriesOnATimer() {
         let defaults = isolated()
         let box = Box()
@@ -259,8 +234,4 @@ import MouthtypeCore
         center.ingest([entry("four_figures")])
         #expect(center.current == nil && center.lastWake == 2)
     }
-}
-
-@MainActor @Observable private final class CalibrationFlag {
-    var active = false
 }

@@ -44,6 +44,16 @@ enum MicrophoneChoice: Hashable {
         return "Using System Default" + (systemDefaultName.map { " (\($0))." } ?? ".")
     }
 
+    /// Whether `status` says a take can't use a microphone, so the line is drawn as an error.
+    var statusFailed: Bool {
+        if choice == .priorityList, let priority {
+            let listed = priority.devices.contains { choice in inputs.contains { $0.uid == choice.uid } }
+            return inputs.isEmpty || (!listed && !priority.fallbackToDefault)
+        }
+        if let preferred { return !inputs.contains { $0.uid == preferred.uid } }
+        return inputs.isEmpty
+    }
+
     init(
         defaults: UserDefaults = .standard,
         devices: @escaping () throws -> [MicrophoneDevice] = { try InputDevice.availableMicrophones() },

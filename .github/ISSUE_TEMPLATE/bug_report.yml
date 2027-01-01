@@ -24,7 +24,7 @@ body:
     attributes:
       label: Mouthtype version
       description: On Linux, include the source archive version or Git commit. On Mac, check About Mouthtype.
-      placeholder: "e.g. 0.14.0 (build 42)"
+      placeholder: "e.g. 0.15.0 (build 43)"
     validations:
       required: true
 

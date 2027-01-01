@@ -4,51 +4,56 @@ import MouthtypeCore
 
 /// One day of takes on Home, newest day first.
 struct HomeDayGroup: Identifiable, Equatable {
+    /// As `local_day` writes it.
+    var day: String
     var title: String
     var takes: [HomeTake]
-    var id: String { title }
+    var id: String { day }
 
-    /// Groups takes already sorted newest first. Today and Yesterday are named, older days show the date.
+    /// Groups takes already sorted newest first by the day each was made, newest day first. Today and Yesterday are named,
+    /// older days show the date.
     static func group(_ takes: [HomeTake], now: Date = Date(), calendar: Calendar = .current) -> [HomeDayGroup] {
-        var groups: [HomeDayGroup] = []
-        var currentDay: Date?
-        for take in takes {
-            let day = calendar.startOfDay(for: take.startedAt)
-            if day == currentDay, !groups.isEmpty {
-                groups[groups.count - 1].takes.append(take)
-            } else {
-                currentDay = day
-                groups.append(HomeDayGroup(title: title(for: take.startedAt, now: now, calendar: calendar), takes: [take]))
-            }
+        var days: [String: [HomeTake]] = [:]
+        for take in takes { days[day(of: take, calendar: calendar), default: []].append(take) }
+        return days.sorted { $0.key > $1.key }.map { day, takes in
+            HomeDayGroup(day: day, title: title(for: day, now: now, calendar: calendar), takes: takes)
         }
-        return groups
     }
 
-    static func title(for date: Date, now: Date, calendar: Calendar) -> String {
-        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+    /// The day a take is listed under: the stored one, or the day here when it has no row.
+    static func day(of take: HomeTake, calendar: Calendar) -> String {
+        take.day ?? HistoryRange.day(for: take.startedAt, calendar: calendar)
+    }
+
+    static func title(for day: String, now: Date, calendar: Calendar) -> String {
+        let today = HistoryRange.day(for: now, calendar: calendar)
+        if day == today { return "Today" }
+        if let before = calendar.date(byAdding: .day, value: -1, to: now), day == HistoryRange.day(for: before, calendar: calendar) {
             return "Yesterday"
         }
-        let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
-        return date.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year())
+        guard let date = HistoryRange.date(for: day) else { return day }
+        let sameYear = HistoryRange.dayCalendar(calendar).isDate(date, equalTo: HistoryRange.date(for: today) ?? now, toGranularity: .year)
+        var style: Date.FormatStyle = sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year()
+        style.timeZone = .gmt
+        return date.formatted(style)
     }
 }
 
 /// One lazily built element of the Home list: a day's heading, or one take with its place in that day.
 enum HomeListItem: Identifiable, Equatable {
-    case header(String)
+    case header(day: String, title: String)
     case take(HomeTake, isFirst: Bool, isLast: Bool)
 
     var id: String {
         switch self {
-        case .header(let title): "day-" + title
+        case .header(let day, _): "day-" + day
         case .take(let take, _, _): "take-" + take.id
         }
     }
 
     static func items(_ groups: [HomeDayGroup]) -> [HomeListItem] {
         groups.flatMap { group in
-            [HomeListItem.header(group.title)]
+            [HomeListItem.header(day: group.day, title: group.title)]
                 + group.takes.enumerated().map { index, take in
                     .take(take, isFirst: index == 0, isLast: index == group.takes.count - 1)
                 }
@@ -122,7 +127,7 @@ struct HomeStats: Equatable {
 /// What the stats card beside the Home list holds. The card is always there, so the list keeps one width.
 enum HomeStatsCard: Equatable {
     case numbers(HomeStats)
-    case firstTime, loading, unavailable, nothingRecent
+    case firstTime, loading, unavailable, failed, nothingRecent
 
     @MainActor init(_ stats: StatsModel?) {
         guard let stats, stats.store != nil else {
@@ -134,17 +139,38 @@ enum HomeStatsCard: Equatable {
         } else if stats.snapshot != nil {
             self = .nothingRecent
         } else {
-            self = stats.error == nil ? .loading : .unavailable
+            self = stats.error == nil ? .loading : .failed
         }
     }
 
-    /// The words under the outline. Loading has none.
+    /// What the card says. Loading says nothing.
     var message: String? {
         switch self {
         case .numbers, .loading: nil
         case .firstTime: HomeStats.emptyText
-        case .unavailable: "Stats aren’t available right now."
+        case .unavailable, .failed: "Stats aren’t available right now."
         case .nothingRecent: "Nothing this week yet."
+        }
+    }
+}
+
+/// "Try again" on stats that didn't load. One read at a time, however often it's pressed.
+@MainActor @Observable final class HomeStatsRetry {
+    private(set) var isRunning = false
+
+    /// Nil while a read is already out.
+    @discardableResult
+    func start(_ stats: StatsModel) -> Task<Void, Never>? {
+        guard !isRunning else { return nil }
+        isRunning = true
+        return Task { @MainActor in
+            defer { isRunning = false }
+            await stats.load()
+            // The failure ended the model's watch on the store. A good read starts it again.
+            if stats.error == nil, stats.isActive {
+                stats.deactivate()
+                stats.activate()
+            }
         }
     }
 }
@@ -200,6 +226,7 @@ struct HomePage: View {
     @State private var isSelectingTakes = false
     @State private var selectedTakeIDs: Set<String> = []
     @State private var confirmingSelectionDelete = false
+    @State private var statsRetry = HomeStatsRetry()
 
     func wide(_ value: Bool) -> HomePage {
         var page = self
@@ -220,7 +247,7 @@ struct HomePage: View {
             }
             .padding(.trailing, sideSpace)
             if isWide {
-                HomeStatsPanel(card: HomeStatsCard(stats))
+                HomeStatsPanel(card: HomeStatsCard(stats), retrying: statsRetry.isRunning, retry: { retryStats() })
                     .modifier(HomeFrameReport(part: .card, report: onFrame))
             }
         }
@@ -241,10 +268,18 @@ struct HomePage: View {
             selectedTakeIDs.removeAll()
             confirmingSelectionDelete = false
         }
+        .onChange(of: model.range) { _, _ in
+            selectedTakeIDs.removeAll()
+            confirmingSelectionDelete = false
+        }
         .onChange(of: model.takes.map(\.id)) { _, ids in
             selectedTakeIDs.formIntersection(ids)
             if selectedTakeIDs.isEmpty { confirmingSelectionDelete = false }
         }
+    }
+
+    private func retryStats() {
+        if let stats { statsRetry.start(stats) }
     }
 
     // MARK: Above the list
@@ -280,19 +315,26 @@ struct HomePage: View {
                 }
                 .padding(.top, 20)
             }
-            HStack(spacing: 12) {
+            HomeSearchRow {
                 HomeSearchField(text: $model.searchText)
-                Spacer(minLength: 0)
-                if isSelectingTakes {
-                    selectionControls
-                } else {
-                    manageMenu
+                HomeDateMenu(model: model)
+                Group {
+                    if isSelectingTakes {
+                        selectionControls
+                    } else {
+                        manageMenu
+                    }
                 }
             }
             .padding(.top, DesignFrame.headerGap).padding(.bottom, 14)
             ForEach([model.exportError, model.playbackError, model.deleteError].compactMap { $0 }, id: \.self) { error in
-                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.sideGlyph)
+                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.danger)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
+            }
+            if let line = model.plainWordsLine {
+                Text(line).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                    .accessibilityIdentifier("home-plain-words")
             }
         }
     }
@@ -382,7 +424,13 @@ struct HomePage: View {
 
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            HomeEmptyList(message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline)
+            VStack(alignment: .leading, spacing: 20) {
+                HomeEmptyList(
+                    message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline,
+                    showAnyTime: model.range == .anyTime ? nil : { model.range = .anyTime },
+                    clearSearch: model.showsClearSearch ? { model.clearSearch() } : nil)
+                showOlder
+            }
         } else {
             let items = HomeListItem.items(HomeDayGroup.group(model.takes))
             VStack(alignment: .leading, spacing: 20) {
@@ -390,7 +438,7 @@ struct HomePage: View {
                     ForEach(items) { item in
                         Group {
                             switch item {
-                            case .header(let title):
+                            case .header(_, let title):
                                 HomeDayHeading(text: title, follows: item.id != items.first?.id)
                             case .take(let take, let isFirst, _):
                                 takeRow(take, separated: !isFirst)
@@ -399,13 +447,23 @@ struct HomePage: View {
                         .modifier(HomeListSegment(isFirst: item.id == items.first?.id, isLast: item.id == items.last?.id))
                     }
                 }
-                if model.hasMore {
-                    Button("Show older takes") { model.loadOlder() }
-                        .buttonStyle(.designSecondary)
-                        .accessibilityIdentifier("home-show-older")
-                }
+                showOlder
             }
         }
+    }
+
+    @ViewBuilder private var showOlder: some View {
+        if model.hasMore {
+            Button("Show older takes") { model.loadOlder() }
+                .buttonStyle(.designSecondary)
+                .accessibilityIdentifier("home-show-older")
+        }
+    }
+
+    /// A take's checkbox by name: the time its row shows and the day heading it sits under.
+    static func selectionLabel(_ take: HomeTake, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let day = HomeDayGroup.day(of: take, calendar: calendar)
+        return "Select take at \(HomeTakeRow.time(take)), \(HomeDayGroup.title(for: day, now: now, calendar: calendar))"
     }
 
     @ViewBuilder private func takeRow(_ take: HomeTake, separated: Bool) -> some View {
@@ -416,7 +474,7 @@ struct HomePage: View {
         if isSelectingTakes {
             HStack(alignment: .top, spacing: 0) {
                 Toggle(
-                    "Select take at \(take.startedAt.formatted(date: .abbreviated, time: .shortened))",
+                    Self.selectionLabel(take),
                     isOn: Binding(
                         get: { selectedTakeIDs.contains(take.id) },
                         set: { selected in
@@ -466,15 +524,35 @@ private struct HomeOutlineBar: View {
 private struct HomeEmptyList: View {
     let message: String
     let showsOutline: Bool
+    /// Set while a date range is on.
+    var showAnyTime: (() -> Void)?
+    /// Set when a search found nothing, as the way back.
+    var clearSearch: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(message)
-                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .frame(minHeight: 53, alignment: .top)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(message)
+                    .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if showAnyTime != nil || clearSearch != nil {
+                    HStack(spacing: 8) {
+                        if let clearSearch {
+                            Button("Clear search", action: clearSearch)
+                                .buttonStyle(.designSecondary)
+                                .accessibilityIdentifier("home-clear-search")
+                        }
+                        if let showAnyTime {
+                            Button("Show any time", action: showAnyTime)
+                                .buttonStyle(.designSecondary)
+                                .accessibilityIdentifier("home-empty-any-time")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(minHeight: 53, alignment: .top)
             if showsOutline {
                 ForEach(Array([0.9, 0.65, 0.8].enumerated()), id: \.offset) { _, share in
                     row(share)
@@ -505,7 +583,7 @@ private struct HomeEmptyList: View {
     }
 }
 
-private struct HomeHeading: View {
+struct HomeHeading: View {
     let title: HomeTitle
 
     var body: some View {
@@ -522,20 +600,175 @@ private struct HomeHeading: View {
         text(title.verb)
         if !title.key.isEmpty {
             Text(title.key).font(DesignFont.mono(19)).foregroundStyle(DesignPalette.ink).fixedSize()
-                .padding(.horizontal, 11).padding(.vertical, 2)
+                .padding(.horizontal, 10).padding(.vertical, 4)
                 .background {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.hair).offset(y: 1)
-                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.key)
+                        RoundedRectangle(cornerRadius: 5).fill(DesignPalette.ink3).offset(y: 3)
+                        RoundedRectangle(cornerRadius: 5).fill(DesignPalette.key)
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DesignPalette.hair, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DesignPalette.ink3, lineWidth: 1))
+                .padding(.bottom, 3)
         }
         if !title.rest.isEmpty { text(title.rest) }
     }
 
     private func text(_ value: String) -> some View {
         Text(value).font(DesignFont.serif(DesignFont.headline)).foregroundStyle(DesignPalette.ink).fixedSize()
+    }
+}
+
+/// The search field and the date menu, with the takes controls on the right, or under them when the list is too narrow for
+/// all three. A layout rather than a choice of stacks, so the field keeps its focus when the row wraps.
+struct HomeSearchRow: Layout {
+    static let spacing: CGFloat = 12
+    static let dateSpacing: CGFloat = 8
+    static let searchWidth: ClosedRange<CGFloat> = 200...320
+
+    static func place(width: CGFloat, date: CGFloat, controls: CGFloat) -> (oneRow: Bool, search: CGFloat) {
+        let oneRow = searchWidth.lowerBound + dateSpacing + date + spacing + controls <= width
+        let taken = dateSpacing + date + (oneRow ? spacing + controls : 0)
+        return (oneRow, min(searchWidth.upperBound, max(0, width - taken)))
+    }
+
+    private func frames(width: CGFloat, _ subviews: Subviews) -> [CGRect] {
+        let date = subviews[1].sizeThatFits(.unspecified), controls = subviews[2].sizeThatFits(.unspecified)
+        let place = Self.place(width: width, date: date.width, controls: controls.width)
+        let search = CGSize(
+            width: place.search, height: subviews[0].sizeThatFits(ProposedViewSize(width: place.search, height: nil)).height)
+        let first = max(search.height, date.height, place.oneRow ? controls.height : 0)
+        func centred(_ x: CGFloat, _ size: CGSize) -> CGRect {
+            CGRect(origin: CGPoint(x: x, y: (first - size.height) / 2), size: size)
+        }
+        let right = width - controls.width
+        return [
+            centred(0, search), centred(search.width + Self.dateSpacing, date),
+            place.oneRow ? centred(right, controls) : CGRect(origin: CGPoint(x: right, y: first + Self.dateSpacing), size: controls),
+        ]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? Self.searchWidth.upperBound * 2
+        return CGSize(width: width, height: frames(width: width, subviews).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(width: bounds.width, subviews)) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+/// The date menu beside the search: the chosen range is its label, with a button back to Any time while a range is on.
+struct HomeDateMenu: View {
+    var model: HomeLogModel
+
+    var body: some View {
+        @Bindable var model = model
+        HStack(spacing: 2) {
+            Menu {
+                actions
+            } label: {
+                HStack(spacing: 7) {
+                    Text(model.rangeLabel)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
+                }
+                .font(DesignFont.sans(13.5, .medium)).foregroundStyle(model.range == .anyTime ? DesignPalette.sideGlyph : DesignPalette.ink)
+                .padding(.horizontal, 11).frame(minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.surface))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel("Date range")
+            .accessibilityValue(model.rangeLabel)
+            .accessibilityIdentifier("home-date-range")
+            .popover(isPresented: $model.choosingDates, arrowEdge: .bottom) { form }
+            if model.range != .anyTime {
+                Button {
+                    model.range = .anyTime
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 10, height: 16)
+                }
+                .buttonStyle(HomeQuietButtonStyle())
+                .help("Show takes from any time")
+                .accessibilityLabel("Show takes from any time")
+                .accessibilityIdentifier("home-date-clear")
+            }
+        }
+        .fixedSize()
+    }
+
+    /// What the date menu holds.
+    @ViewBuilder var actions: some View {
+        ForEach(HistoryRange.presets, id: \.menuTitle) { preset in
+            Toggle(preset.menuTitle, isOn: Binding(get: { model.range == preset }, set: { _ in model.range = preset }))
+        }
+        Divider()
+        Button("Choose dates\u{2026}") { model.choosingDates = true }
+    }
+
+    /// The Choose dates form, wired to the list.
+    var form: HomeDatesForm {
+        // The pickers and Show's conversion share one zone that skips no day.
+        let calendar = HistoryRange.dayCalendar(model.calendar())
+        let today = HistoryRange.date(for: HistoryRange.day(for: model.now(), calendar: model.calendar())) ?? model.now()
+        return HomeDatesForm(
+            range: model.range, now: today, calendar: calendar,
+            show: { [model] from, to in
+                model.choosingDates = false
+                model.range = .picked(from, to, calendar: calendar)
+            }, cancel: { [model] in model.choosingDates = false })
+    }
+}
+
+/// The from and to days behind Choose dates. Either may be the earlier one.
+struct HomeDatesForm: View {
+    @State private var from: Date
+    @State private var to: Date
+    private let calendar: Calendar
+    private let show: (Date, Date) -> Void
+    private let cancel: () -> Void
+
+    init(range: HistoryRange, now: Date, calendar: Calendar, show: @escaping (Date, Date) -> Void, cancel: @escaping () -> Void) {
+        // Reopened, it starts from the days already picked.
+        var (first, last) = (now, now)
+        if case .dates(let days) = range {
+            first = HistoryRange.date(for: days.first) ?? now
+            last = HistoryRange.date(for: days.last) ?? now
+        }
+        _from = State(initialValue: first)
+        _to = State(initialValue: last)
+        self.calendar = calendar
+        self.show = show
+        self.cancel = cancel
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // A grid, so the two fields line up under each other. The hidden labels still name them for VoiceOver.
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("From").accessibilityHidden(true)
+                    DatePicker("From", selection: $from, displayedComponents: .date).labelsHidden()
+                }
+                GridRow {
+                    Text("To").accessibilityHidden(true)
+                    DatePicker("To", selection: $to, displayedComponents: .date).labelsHidden()
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: cancel).buttonStyle(.designSecondary).keyboardShortcut(.cancelAction)
+                Button("Show") { show(from, to) }.buttonStyle(.designPrimary).keyboardShortcut(.defaultAction)
+            }
+        }
+        .datePickerStyle(.stepperField)
+        .font(DesignFont.sans(13.5)).foregroundStyle(DesignPalette.ink)
+        .padding(14).frame(width: 230)
+        .environment(\.calendar, calendar)
+        .environment(\.timeZone, calendar.timeZone)
     }
 }
 
@@ -549,6 +782,16 @@ private struct HomeSearchField: View {
                 .textFieldStyle(.plain).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
                 .accessibilityLabel("Search saved takes")
                 .accessibilityIdentifier("home-search")
+                .onExitCommand(perform: text.isEmpty ? nil : { text = "" })
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(DesignPalette.sideGlyph)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Clear search")
+                .accessibilityIdentifier("home-search-clear")
+            }
         }
         .padding(.horizontal, 11).frame(minHeight: 34)
         .frame(maxWidth: 320)
@@ -585,6 +828,9 @@ struct HomeQuietButtonStyle: ButtonStyle {
 /// The stats column beside the list.
 struct HomeStatsPanel: View {
     let card: HomeStatsCard
+    /// A second read is out, so "Try again" waits for it.
+    var retrying = false
+    var retry: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -601,6 +847,12 @@ struct HomeStatsPanel: View {
                     if !numbers.figures.isEmpty { DesignHairline().padding(.vertical, 6) }
                     note(saved)
                 }
+            } else if card == .failed {
+                // No outline here, which would look like it was still loading.
+                if let message = card.message { note(message, color: DesignPalette.danger) }
+                Button("Try again", action: retry)
+                    .buttonStyle(.designSecondary).disabled(retrying)
+                    .accessibilityIdentifier("home-stats-retry")
             } else {
                 outline
                     .accessibilityElement(children: .ignore)
@@ -631,8 +883,8 @@ struct HomeStatsPanel: View {
         }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
+    private func note(_ text: String, color: Color = DesignPalette.sideGlyph) -> some View {
+        Text(text).font(DesignFont.sans(13)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -658,7 +910,8 @@ struct HomeNotice<Content: View>: View {
 /// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health. A serious problem is red, with
 /// a warning triangle and "Problem" for VoiceOver, so the colour isn't the only sign.
 struct HomeAttentionBanner: View {
-    static let fillOpacity = 0.1
+    /// Light enough that the danger red on it holds 4.5:1.
+    static let fillOpacity = 0.08
 
     let attention: SettingsDiagnostics.Attention
     let fix: () -> Void
@@ -680,7 +933,7 @@ struct HomeAttentionBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(spoken)
             }
-            .foregroundStyle(serious ? DesignPalette.sideDanger : DesignPalette.ink)
+            .foregroundStyle(serious ? DesignPalette.danger : DesignPalette.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Fix", action: fix)
                 .buttonStyle(.designSecondary).fixedSize()
@@ -729,21 +982,19 @@ private struct HomeListSegment: ViewModifier {
     }
 }
 
-/// One take: time and app, the transcript, then Play or Stop, Recover and Copy. Copy always shows. Play and Recover show on
-/// hover and while anything in the row has keyboard focus, and keep their place when they don't, so the text never moves.
+/// One take: time and app, the transcript, Copy and an action menu. An active recording also has a Stop button.
 struct HomeTakeRow: View {
     static let whenWidth: CGFloat = 72
-    static let actionsWidth: CGFloat = 170
+    static let actionsWidth: CGFloat = 94
 
-    enum Action: Hashable { case play, recover, copy }
+    enum Action: Hashable { case stop, recover, copy, menu }
 
     let take: HomeTake
     var model: HomeLogModel
     var separated = false
     var showRerun: () -> Void = {}
-    /// Tests set these to stand in for the pointer and keyboard focus.
+    /// Tests set this to stand in for the pointer.
     var forcedHover: Bool?
-    var forcedFocus: Action?
     /// Reports where the transcript sits in the row.
     var textFrame: ((CGRect) -> Void)?
     @State private var hovering = false
@@ -752,10 +1003,6 @@ struct HomeTakeRow: View {
     private var playing: Bool { model.playingID == take.id }
     private var copied: Bool { model.lastCopiedID == take.id }
     private var confirmingDelete: Bool { model.confirmingDeleteID == take.id }
-
-    static func revealsActions(hovering: Bool, focused: Action?, playing: Bool) -> Bool { hovering || focused != nil || playing }
-
-    var revealed: Bool { Self.revealsActions(hovering: forcedHover ?? hovering, focused: forcedFocus ?? focused, playing: playing) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -790,9 +1037,9 @@ struct HomeTakeRow: View {
                         .accessibilityIdentifier("home-imported-" + take.id)
                 }
                 if confirmingDelete {
-                    Button("Click again to delete") { model.requestDelete(take) }
+                    Button("Click again to delete", role: .destructive) { model.requestDelete(take) }
                         .buttonStyle(.designSecondary)
-                        .accessibilityLabel("Confirm deleting this take")
+                        .accessibilityLabel("Click again to delete this take")
                         .accessibilityIdentifier("home-delete-" + take.id)
                 }
             }
@@ -814,21 +1061,31 @@ struct HomeTakeRow: View {
     private var takeActions: some View {
         HStack(spacing: 2) {
             if take.recoverable != nil {
-                Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }
-                    .buttonStyle(HomeQuietButtonStyle(shown: revealed))
-                    .focused($focused, equals: .play)
-                    .disabled(!model.playbackEnabled)
-                    .help(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityLabel(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityIdentifier("home-play-" + take.id)
-                Button("Recover") { model.recover(take) }
-                    .buttonStyle(HomeQuietButtonStyle(shown: revealed || take.text == nil))
-                    .focused($focused, equals: .recover)
-                    .disabled(!model.recoverEnabled)
-                    .help("Recover this take from its saved audio")
-                    .accessibilityLabel("Recover this take from its saved audio")
-                    .accessibilityIdentifier("home-recover-" + take.id)
+                Button {
+                    model.togglePlayback(take)
+                } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(WordsIconButtonStyle(shown: playing))
+                .focusable(playing)
+                .focused($focused, equals: .stop)
+                .disabled(!playing)
+                .allowsHitTesting(playing)
+                .accessibilityHidden(!playing)
+                .accessibilityLabel("Stop this recording")
+                .accessibilityIdentifier("home-stop-" + take.id)
+                if take.text == nil {
+                    Button("Recover") { model.recover(take) }
+                        .buttonStyle(HomeQuietButtonStyle())
+                        .focused($focused, equals: .recover)
+                        .disabled(!model.recoverEnabled)
+                        .help("Recover this take from its saved audio")
+                        .accessibilityIdentifier("home-recover-" + take.id)
+                }
             }
+            WordsRowMenu(label: "Actions for this take") { menuActions }
+                .focused($focused, equals: .menu)
+                .accessibilityIdentifier("home-actions-" + take.id)
             if take.text != nil {
                 Button {
                     model.copy(take)
@@ -841,8 +1098,6 @@ struct HomeTakeRow: View {
                 .help(copied ? "Copied" : "Copy this take")
                 .accessibilityLabel(copied ? "Copied" : "Copy this take")
                 .accessibilityIdentifier("home-copy-" + take.id)
-            } else {
-                Color.clear.frame(width: 30, height: 1).accessibilityHidden(true)
             }
         }
         .fixedSize()

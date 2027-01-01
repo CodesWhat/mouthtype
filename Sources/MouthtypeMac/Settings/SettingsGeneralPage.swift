@@ -17,7 +17,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-recording-mode")
             }
-            if let error = model.recordingModeError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.recordingModeError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.recordingModeNotice { ModalCardNote(text: notice) }
             SettingsRow(.language, info: DictationLanguageSetting.infoText, infoIdentifier: "settings-dictation-language-info") {
                 SettingsPopup(
@@ -62,7 +62,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-mouse-trigger")
             }
-            if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.mouseTriggerNotice { ModalCardNote(text: notice) }
         }
     }
@@ -101,7 +101,7 @@ extension SettingsView {
         }
     }
 
-    /// Settings modal, Mac: launch at login and updates.
+    /// Settings modal, Mac: launch at login, iCloud sync and updates.
     @ViewBuilder var generalMac: some View {
         SettingsSection(title: "Startup") {
             SettingsRow(.launchAtLogin) {
@@ -120,6 +120,7 @@ extension SettingsView {
                 .accessibilityIdentifier("settings-show-in-dock")
             }
         }
+        if let sync = actions.sync { SyncSettingsSection(sync: sync) }
         if let updater = actions.updater {
             SettingsSection(title: "Updates") {
                 SettingsRow(.autoUpdates) {
@@ -127,7 +128,7 @@ extension SettingsView {
                         .labelsHidden().toggleStyle(.designSwitch).disabled(!updater.isAvailable).accessibilityIdentifier("settings-auto-updates")
                 }
                 SettingsRow(.updates) {
-                    Button(updater.hasUpdate ? "Review Update…" : "Check for Updates…") { updater.checkForUpdates() }
+                    Button(updater.hasUpdate ? "Review update…" : "Check for updates…") { updater.checkForUpdates() }
                         .buttonStyle(.settings).fixedSize()
                         .disabled(!updater.canCheckForUpdates).accessibilityIdentifier("settings-check-updates")
                 }

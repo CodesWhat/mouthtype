@@ -129,9 +129,10 @@ import Observation
 
     private var measuredTestTake: SetupSpeed? {
         guard testTakeSucceeded, case let .finished(outcome)? = testTake?.state else { return nil }
+        let savedTypingWPM = TypingBaselinePreference.saved(defaults)
         return SetupSpeed(
-            transcript: outcome.transcript, speechMs: outcome.speechMs, typingWPM: TypingBaselinePreference.current(defaults),
-            typingIsMeasured: TypingBaselinePreference.isAccepted(defaults))
+            transcript: outcome.transcript, speechMs: outcome.speechMs, typingWPM: savedTypingWPM ?? StatsEngine.defaultTypingWPM,
+            typingIsMeasured: savedTypingWPM != nil)
     }
 
     /// Goes to the test take again, from its result or from Done.
@@ -154,10 +155,10 @@ import Observation
     /// How the sentence under Welcome's picture ends, after the key.
     var welcomeEnding: String {
         switch (holdsToTalk, diagnostics.copyOnly) {
-        case (true, false): ", speak, release to paste."
-        case (false, false): " to start, speak, press it again to paste."
-        case (true, true): ", speak, release, then press ⌘V to paste."
-        case (false, true): " to start, speak, press again, then ⌘V to paste."
+        case (true, false): "and speak. Release to paste."
+        case (false, false): "to start and speak. Press it again to paste."
+        case (true, true): "and speak. Release, then press ⌘V to paste."
+        case (false, true): "to start and speak. Press again, then ⌘V to paste."
         }
     }
 
@@ -256,7 +257,7 @@ import Observation
         case .microphoneCheck: micCheck?.error ?? (micCheck?.heard == true ? "The bars are moving." : nil)
         case .speech:
             if readiness.isMet(.speech) { "The speech model is ready." } else if case .failed = engine.downloadStatus { engine.statusText } else { nil }
-        case .shortcut: shortcutPressed ? "\(shortcutName) works." : nil
+        case .shortcut: readiness.isMet(.shortcut) && shortcutPressed ? question : nil
         case .testTake: testTakeResult
         case .speed: speed?.spoken
         default: nil
@@ -342,8 +343,8 @@ import Observation
     var question: String {
         switch step {
         case .welcome: ""
-        case .microphone: "Can Mouthtype use your microphone?"
-        case .accessibility: "Turn Mouthtype on in System Settings"
+        case .microphone: readiness.isMet(.microphone) ? "Your microphone is ready" : "Can Mouthtype use your microphone?"
+        case .accessibility: diagnostics.accessibilityGranted ? "Accessibility is on" : "Turn Mouthtype on in System Settings"
         case .microphoneCheck: micCheck?.error == nil ? "Do the bars move when you talk?" : "The microphone check isn’t running"
         case .speech:
             switch engine.downloadStatus {
@@ -352,7 +353,12 @@ import Observation
             case .done: "The speech model is ready"
             case .preparing, .available: readiness.isMet(.speech) ? "The speech model is ready" : "Preparing the speech model"
             }
-        case .shortcut: needsAnotherShortcut ? "Pick another shortcut" : "Press \(shortcutName) to check it"
+        case .shortcut:
+            if needsAnotherShortcut {
+                "Pick another shortcut"
+            } else {
+                readiness.isMet(.shortcut) && shortcutPressed ? "Your shortcut works" : "Press \(shortcutName) to check it"
+            }
         case .testTake: testTakeQuestion
         case .speed: if case .faster = speed?.verdict { "How fast you spoke" } else { "Is this what you said?" }
         case .models: "Want cleanup models too?"

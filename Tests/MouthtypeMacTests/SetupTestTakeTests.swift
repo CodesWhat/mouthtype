@@ -275,20 +275,24 @@ private final class TakeEngine: DictationEngine {
         #expect(Set(defaults.persistentDomain(forName: name)?.keys.map { $0 } ?? []) == before)
     }
 
-    @Test func voiceOverHearsTheResultWithBothSpeeds() async throws {
+    @Test(arguments: [nil, 401.0] as [Double?])
+    func voiceOverHearsTheResultWithBothSpeeds(savedTypingWPM: Double?) async throws {
         @MainActor final class Lines: Announcer {
             var all: [String] = []
             func announce(_ text: String) { all.append(text) }
         }
         let (take, _, engine) = take(audio(0.3, seconds: 3))
         engine.text = "one two three four five six seven eight"
-        let model = try await readyModel(take: take, defaults: TestDefaults.make("SetupSpeedFlow"))
+        let defaults = TestDefaults.make("SetupSpeedFlow")
+        if let savedTypingWPM { defaults.set(savedTypingWPM, forKey: TypingBaselinePreference.key) }
+        let model = try await readyModel(take: take, defaults: defaults)
         let lines = Lines()
         model.announcer = lines
         model.windowKeyChanged(true)
         take.start(owner: .setup)
         await finish(take)
         model.advance()
+        #expect(model.step == .speed && model.speed?.typingLabel == "Average typing" && model.speed?.typingWPM == 40)
         #expect(
             lines.all.last
                 == "Try it, step 8 of 10. 4 times as fast as typing. Average typing, 40 words a minute. Your voice, 160 words a minute.")
@@ -313,12 +317,13 @@ private final class TakeEngine: DictationEngine {
         #expect(lines.all.filter { $0 == "Heard: hello there" }.count == 2)
     }
 
-    @Test func aCalibratedTypingSpeedIsTheOneCompared() async throws {
+    @Test func aSavedTypingSpeedIsTheOneCompared() async throws {
         let defaults = TestDefaults.make("SetupSpeedFlow")
         defaults.set(80.0, forKey: TypingBaselinePreference.key)
         let (model, _) = try await measured("one two three four five six seven eight", seconds: 3, defaults: defaults)
+        #expect(model.step == .speed)
         #expect(model.title == "2 times as fast as typing")
-        #expect(model.speed?.typingLabel == "Your typing")
+        #expect(model.speed?.typingLabel == "Your typing" && model.speed?.typingWPM == 80)
     }
 
     @Test func skippingSetupLeavesTheSettingsTakeAlone() async throws {

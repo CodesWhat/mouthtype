@@ -492,6 +492,7 @@ struct AcceptRecheck {
     /// True while the preview comes from the model, built-in or custom, rather than from Basic cleanup.
     var isAITransform: Bool { transform != nil || customTransform != nil }
     private(set) var isTransforming = false
+    private(set) var transformFailed = false
     var hasPreview: Bool { captured != nil }
     /// Whether queued files wait for this panel. Accept writes before it returns, so a submitted panel only offers copying.
     var holdsFiles: Bool { hasPreview && !submitted }
@@ -603,7 +604,7 @@ struct AcceptRecheck {
                 message = "Couldn’t read the selection in time. Try again."
                 return
             }
-            message = "Select up to 16,000 characters in an accessible text field, then try again. Password fields aren’t read."
+            message = "Select up to 16,000 characters in a field you can edit, then try again. Password fields aren’t read."
         }
     }
 
@@ -627,6 +628,7 @@ struct AcceptRecheck {
         transformTask?.cancel()
         transform = nil
         customTransform = nil
+        transformFailed = false
         let cleaned = Self.basicCleanup(original, style: style, language: language)
         result = cleaned.isEmpty ? cleaned : Self.restoringBoundaryWhitespace(of: original, in: cleaned)
         message = cleaned.isEmpty ? "Basic cleanup left nothing. Pick a transform or cancel." : Self.basicMessage
@@ -649,6 +651,7 @@ struct AcceptRecheck {
         transform = builtin
         customTransform = custom
         isTransforming = true
+        transformFailed = false
         result = ""
         message = "\(title) is running. Nothing leaves this Mac."
         let text = original
@@ -672,6 +675,7 @@ struct AcceptRecheck {
     private func finish(_ id: Int, _ title: String, _ outcome: Result<String, Error>) {
         guard id == generation, captured != nil else { return }
         isTransforming = false
+        transformFailed = true
         switch outcome {
         case let .success(output):
             let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -681,6 +685,7 @@ struct AcceptRecheck {
                 message = "The result is over 16,000 characters. Retry or cancel."
             } else {
                 result = Self.restoringBoundaryWhitespace(of: original, in: text)
+                transformFailed = false
                 message = "\(title) preview from the local model. Review and edit it before accepting."
             }
         case let .failure(error):
@@ -757,6 +762,7 @@ struct AcceptRecheck {
         refused = false
         selectionChanged = false
         isTransforming = false
+        transformFailed = false
         changed()
     }
 }

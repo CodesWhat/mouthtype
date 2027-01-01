@@ -145,12 +145,13 @@ final class HiFiCardView: NSView {
 
     private var palette: PillReadoutColour.Palette { readout.palette(base: assets.pill.layout.colors) }
     var textColor: CGColor { PillLayout.color(hex: palette.text) }
-    /// The error ink: the palette's own, which a readout colour never equals.
-    var errorColor: CGColor { PillLayout.color(hex: palette.error) }
+    /// The Red readout keeps white errors inside the bar, but the title and warning sign sit outside the readout.
+    var errorHex: String { readout == .red ? "#ff6b5e" : palette.error }
+    var errorColor: CGColor { PillLayout.color(hex: errorHex) }
 
     /// The title's ink: the error colour for a failure, engraved white otherwise.
     func titleColor(for card: DeliveryCard) -> CGColor {
-        PillLayout.color(hex: card.tone == .alert ? palette.error : assets.spec.colors.engraveHi)
+        card.tone == .alert ? errorColor : PillLayout.color(hex: assets.spec.colors.engraveHi)
     }
 
     // MARK: Render
@@ -242,7 +243,7 @@ final class HiFiCardView: NSView {
             let view = HiFiButtonView(frame: viewRect(layout.buttons[index]))
             view.assets = assets
             view.isPrimary = index == 0
-            view.litHex = palette.text
+            view.litHex = palette.label
             view.isActive = !new.copied
             view.onClick = { [weak self] in self?.onAction?(action) }
             addSubview(view)

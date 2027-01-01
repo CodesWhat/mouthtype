@@ -1,5 +1,7 @@
 self-hosted-runner:
   labels:
     - xcode-27
+    # GitHub-hosted label newer than actionlint 1.7.12's runner catalog.
+    - ubuntu-26.04
     # GitHub-hosted label newer than Qlty's bundled runner catalog.
     - macos-26-intel

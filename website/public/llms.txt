@@ -2,7 +2,9 @@
 
 > Free, open-source local dictation for Apple Silicon Macs running macOS 26 or later.
 
-Hold the shortcut, speak, and release to insert text. Speech recognition runs on the Mac. Models download on first use; dictation can then work offline. No account or cloud transcription service is required. Source is licensed under GPL-3.0. The Linux client is experimental source, not a supported packaged release.
+Hold the shortcut, speak, and release to insert text. Speech recognition runs on the Mac. Models download on first use. Dictation can then work offline. Source is licensed under GPL-3.0. The experimental Linux client is available as source.
+
+Mouthtype 0.15.0 has date filters for saved takes and local meeting recording, transcripts and notes. In builds with iCloud sync configured, users can opt in to copy dictionary, phrases, transforms, Style rules and many settings between their Macs through their private iCloud. Audio and history stay on each Mac.
 
 ## Product and installation
 

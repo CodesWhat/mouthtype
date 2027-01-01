@@ -10,6 +10,8 @@ import Observation
     var expansion = ""
     private(set) var error: String?
     private(set) var loadFailed = false
+    /// True while its New or Edit sheet is up.
+    private(set) var isEditing = false
 
     var isDirty: Bool { trigger != (original?.trigger ?? "") || expansion != (original?.expansion ?? "") }
     var canSave: Bool {
@@ -50,19 +52,25 @@ import Observation
     func select(_ phrase: Snippet) {
         guard !isDirty else { return }
         setDraft(phrase)
+        isEditing = true
         error = nil
     }
 
     func newPhrase() {
         guard !isDirty else { return }
         setDraft(nil)
+        isEditing = true
         error = nil
     }
 
     func cancel() {
         setDraft(original)
         error = nil
+        isEditing = false
     }
+
+    /// The sheet went away with its page, which keeps the draft.
+    func endEditing() { isEditing = false }
 
     func save() {
         guard canSave else { return }
@@ -74,22 +82,46 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
-    func delete() {
-        guard !isDirty, !loadFailed, let original else { return }
+    /// The sheet's Delete. It takes out the saved phrase and drops any draft typed over it, so the sheet asks first when there is one.
+    /// Returns how to put the phrase back, or nil when nothing was deleted.
+    @discardableResult
+    func delete() -> DeletedItem? {
+        guard !loadFailed, let original else { return nil }
         do {
-            try store.remove(original)
+            let index = try store.remove(original)
             setDraft(nil)
             reload()
-        } catch { self.error = error.localizedDescription }
+            return deleted(original, at: index)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
     }
 
     /// The trash on a phrase's row, which leaves the draft alone.
-    func delete(_ phrase: Snippet) {
-        guard !isDirty, !loadFailed else { return }
+    @discardableResult
+    func delete(_ phrase: Snippet) -> DeletedItem? {
+        guard !isDirty, !loadFailed else { return nil }
         do {
-            try store.remove(phrase)
+            let index = try store.remove(phrase)
             reload()
-        } catch { self.error = error.localizedDescription }
+            return deleted(phrase, at: index)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func deleted(_ phrase: Snippet, at index: Int) -> DeletedItem {
+        DeletedItem(name: phrase.trigger) { [self] in
+            do {
+                try store.insert(phrase, at: index)
+                reload()
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     func draftSnapshot() -> DraftRecovery.Draft? {

@@ -52,6 +52,10 @@ enum AutomationParseError: Error, Equatable {
 
 enum AutomationURL {
     static let scheme = "mouthtype"
+    /// The app's current names for pages whose older names are the cases of `AutomationPage`. Both are accepted.
+    static let pageAliases: [String: AutomationPage] = [
+        "dictionary": .spellings, "transforms": .phrases, "style": .writing, "health": .diagnostics,
+    ]
 
     /// `mouthtype://<verb>` or `mouthtype://open?page=<page>`. Strict on purpose: anything else is rejected, not guessed at.
     static func parse(_ url: URL) -> Result<AutomationCommand, AutomationParseError> {
@@ -68,7 +72,7 @@ enum AutomationURL {
         case "paste-last": return .success(.pasteLast)
         case "open":
             let name = components.queryItems?.first { $0.name == "page" }?.value?.lowercased() ?? AutomationPage.settings.rawValue
-            guard let page = AutomationPage(rawValue: name) else { return .failure(.unknownPage(name)) }
+            guard let page = pageAliases[name] ?? AutomationPage(rawValue: name) else { return .failure(.unknownPage(name)) }
             return .success(.open(page))
         default:
             return .failure(.unknownVerb(verb))

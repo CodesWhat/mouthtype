@@ -25,7 +25,6 @@ import Testing
         let microphone = model.microphone
         microphone.testTake = SetupTestTake(capture: PanelCapture(), engine: PanelEngine(), readLevel: { -40 })
         microphone.setReady(.oneMinute)
-        model.setAdvancedOptions(true)
         model.setDictationLanguage(.auto)
         model.setSpokenSendEnabled(true)
         let state = SettingsDiagnostics()
@@ -34,7 +33,9 @@ import Testing
         state.dictionaryError = "The dictionary file couldn't be read."
         state.phrasesError = "The phrases file couldn't be read."
         state.latency = LatencySummary(takes: 8, speechMs: 210, cleanupMs: nil, insertMs: 30, keyUpToInsertedMs: nil)
-        let actions = SettingsActions(cleaner: PanelCleaner(), diagnostics: state, updater: AppUpdater(driver: PanelUpdates(), activity: { .idle }))
+        let actions = SettingsActions(
+            cleaner: PanelCleaner(), diagnostics: state, updater: AppUpdater(driver: PanelUpdates(), activity: { .idle }),
+            sync: SyncSettings(owner: FakeSync(isOn: true)))
         return Full(fixture: fixture, model: model, actions: actions)
     }
 
@@ -50,6 +51,18 @@ import Testing
     private func settle(_ view: NSView) async throws {
         try await Task.sleep(for: .milliseconds(150))
         view.layoutSubtreeIfNeeded()
+    }
+
+    private func press(_ identifier: String, in view: NSView) async -> Bool {
+        let setAttribute = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        NSApp.perform(setAttribute, with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        defer { NSApp.perform(setAttribute, with: NSNumber(value: false), with: "AXEnhancedUserInterface") }
+        func search(_ element: AnyObject) -> Bool {
+            if element.accessibilityIdentifier?() == identifier, element.accessibilityPerformPress?() == true { return true }
+            let children: [Any] = element.accessibilityChildren?() ?? []
+            return children.contains { search($0 as AnyObject) }
+        }
+        return await awaitCondition(timeout: .seconds(2)) { search(view) }
     }
 
     @Test func everyRowOnEveryPageIsSearchableByName() async throws {
@@ -82,6 +95,7 @@ import Testing
             "SettingsModalView", "SettingsGeneralPage", "SettingsMacPage", "SettingsAdvancedPage", "SettingsDiagnosticsView",
             "MicrophoneSettingsSection", "LivePreviewSettingsRow", "HistoryDataSection", "AudioRetentionSection", "HistoryImportViews",
             "SendAfterInsertSection", "TypedDeliverySection", "FormattedPasteSection", "DictationHookSection", "SettingsFileViews",
+            "SyncSettingsSection",
         ] {
             let text = try String(contentsOf: settings.appending(path: file + ".swift"), encoding: .utf8)
             for old in ["DesignRow(", "DesignSection(", "ModalToggleRow("] { #expect(!text.contains(old), "\(file) draws \(old)") }
@@ -100,11 +114,16 @@ import Testing
         #expect(catalog.search("zzqx").isEmpty)
     }
 
-    @Test func choosingAResultOpensItsPageAndShowsTheRow() async throws {
+    @Test func advancedIsAlwaysAvailableAndAResultOpensItsRow() async throws {
         let rig = try await full()
         defer { rig.fixture.tearDown() }
         let model = rig.model
-        model.setAdvancedOptions(false)
+        model.openSettings()
+        model.selectModal(.advanced)
+        #expect(model.modalPage == .advanced)
+        model.closeSettings()
+        model.openSettings(.advanced)
+        #expect(model.settingsOpen && model.modalPage == .advanced)
         model.openSettings()
         model.settingsQuery = "import settings"
         model.moveSettingsHighlight(by: 5, among: [])
@@ -115,11 +134,57 @@ import Testing
         try await settle(view)
         let match = try #require(SettingsCatalog(model: model, actions: rig.actions).search(model.settingsQuery).first)
         model.chooseSetting(match)
-        #expect(model.advancedOptions && model.modalPage == .advanced && model.settingsQuery.isEmpty && model.settingsRevealed == .importSettings)
+        #expect(model.modalPage == .advanced && model.settingsQuery.isEmpty && model.settingsRevealed == .importSettings)
         try await settle(view)
         try await settle(view)
         let frame = try #require(log.frames[.importSettings])
         #expect(frame.minY >= 0 && frame.maxY <= SettingsModalView.size.height, "the row is scrolled into view: \(frame)")
+    }
+
+    @Test func theFnWarningOpensAdvancedAtRemapFn() async throws {
+        let model = SettingsModel(defaults: TestDefaults.make("FnWarning"))
+        let diagnostics = SettingsDiagnostics()
+        diagnostics.globe = GlobeKeyCheck(action: .showEmoji, fnKeyPresent: true)
+        diagnostics.remapConflict = true
+        model.openSettings(.health)
+        let log = SettingsRowLog()
+        let (view, window) = host(model, SettingsActions(diagnostics: diagnostics), log: log)
+        defer { withExtendedLifetime(window) {} }
+        try #require(await press("health-open-advanced", in: view))
+        #expect(model.settingsOpen && model.modalPage == .advanced && model.settingsRevealed == .remapFn)
+        #expect(
+            await awaitCondition(timeout: .seconds(3)) {
+                view.layoutSubtreeIfNeeded()
+                guard let frame = log.frames[.remapFn] else { return false }
+                return frame.minY >= 0 && frame.maxY <= SettingsModalView.size.height
+            })
+    }
+
+    @Test func theWordSheetOpensAdvancedAtBoostSavedWordsAfterDiscardingTheDraft() async throws {
+        let fixture = try SettingsTransferFixture()
+        defer { fixture.tearDown() }
+        let editor = try #require(fixture.model.spellings)
+        let suggestions = SpellingSuggestionsModel(
+            vocabulary: fixture.vocabulary, dismissedURL: fixture.directory.appendingPathComponent("dismissed.json"))
+        let model = SettingsModel(defaults: fixture.defaults, spellings: editor, spellingSuggestions: suggestions)
+        model.page = .dictionary
+        var prompts: [(SettingsModel.DraftExit, SettingsModel.DraftKind)] = []
+        model.confirmDiscard = { exit, kind in
+            prompts.append((exit, kind))
+            return prompts.count > 1
+        }
+        editor.newSpelling()
+        editor.written = "Mouthtype"
+        let page = try #require(SavedSpellingsPage(model: model).spellingEditor)
+        let (sheet, window) = SettingsRender.host(page.wordSheet(undo: DeleteUndo()), dark: false, size: CGSize(width: 500, height: 520))
+        defer { withExtendedLifetime(window) {} }
+        try #require(await press("spelling-open-advanced", in: sheet))
+        #expect(!model.settingsOpen && editor.isEditing && editor.isDirty && editor.written == "Mouthtype")
+        #expect(prompts.count == 1 && prompts.first?.0 == .leaving && prompts.first?.1 == .spelling)
+
+        try #require(await press("spelling-open-advanced", in: sheet))
+        #expect(model.settingsOpen && model.modalPage == .advanced && model.settingsRevealed == .boostWords)
+        #expect(!editor.isEditing && !editor.isDirty && prompts.count == 2)
     }
 
     @Test func aHiddenSettingLeadsToTheOneThatTurnsItOn() async throws {
@@ -165,10 +230,8 @@ import Testing
         defer { withExtendedLifetime(window) {} }
         try await settle(view)
         #expect(view.fittingSize.height <= size.height)
-        for id in [SettingID.advancedOptions, .easyReader] {
-            let frame = try #require(log.frames[id])
-            #expect(frame.minY >= 0 && frame.maxY <= size.height && frame.maxX <= SettingsModalView.navWidth, "\(id) \(frame)")
-        }
+        let frame = try #require(log.frames[.easyReader])
+        #expect(frame.minY >= 0 && frame.maxY <= size.height && frame.maxX <= SettingsModalView.navWidth, "\(frame)")
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try SettingsRender.save(bitmap, name: "panel-900-general\(reader ? "-easy" : "")")

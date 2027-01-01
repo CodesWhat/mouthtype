@@ -268,7 +268,8 @@ import Testing
             skin.reduceMotionOverride = false
             if locked { pill.showHandsFree() } else { pill.showRecording() }
             pill.hide()
-            pill.showMessage("No")
+            // Longer than the held pill: a short message now keeps the held width, with nothing to spring to.
+            pill.showMessage("A much longer line than the one before it")
             #expect(skin.widthInMotion)
         }
     }

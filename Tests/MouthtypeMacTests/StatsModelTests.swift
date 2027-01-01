@@ -44,6 +44,19 @@ import Testing
         #expect(snapshot.records.biggestDay?.value == 3)
     }
 
+    @Test(arguments: [(nil as Double?, 40.0), (77.0, 77.0), (-1.0, 40.0)])
+    func statsUseTheSavedTypingSpeedOrTheDefault(testCase: (Double?, Double)) async throws {
+        let (saved, expected) = testCase
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = Self.isolatedDefaults()
+        defaults.set(saved, forKey: "typingBaselineWPM")
+        let model = StatsModel(store: store, observing: false, defaults: defaults)
+        await model.load()
+        #expect(model.snapshot?.report.typingWPM == expected)
+        #expect(defaults.object(forKey: "typingBaselineWPM") as? Double == saved)
+    }
+
     @Test func noHistoryHasNoSnapshotData() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

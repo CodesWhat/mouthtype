@@ -7,7 +7,7 @@ struct HistoryDataSection: View {
     @State private var confirmClear = false
     static let clearTitle = "Clear all history?"
     static let clearMessage =
-        "This removes the text and audio of every take and can\u{2019}t be undone. Stats, streaks and trophies keep their totals."
+        "This removes the text and audio of every take, and every meeting recording with its transcript and notes, and can\u{2019}t be undone. Stats, streaks and trophies keep their totals."
 
     var body: some View {
         SettingsSection(title: "History and storage", footer: model.home.clearError ?? model.historyImport.removeError) {
@@ -17,7 +17,7 @@ struct HistoryDataSection: View {
             AudioRetentionSection(model: model)
             HistoryImportRows(importer: model.historyImport)
             SettingsRow(.clearHistory) {
-                Button("Clear History\u{2026}", role: .destructive) { confirmClear = true }
+                Button("Clear history\u{2026}", role: .destructive) { confirmClear = true }
                     .buttonStyle(.settings).fixedSize()
                     .disabled(model.home.isClearing || model.historyImport.isWriting)
                     .accessibilityIdentifier("settings-clear-history")
@@ -27,7 +27,7 @@ struct HistoryDataSection: View {
         // Again after a clear, which removes imported takes too.
         .task(id: model.home.isClearing) { await model.historyImport.refreshCount() }
         .confirmationDialog(Self.clearTitle, isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear History", role: .destructive) {
+            Button("Clear history", role: .destructive) {
                 Task { await model.home.clearHistory() }
             }
         } message: {

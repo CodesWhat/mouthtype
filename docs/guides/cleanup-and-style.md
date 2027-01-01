@@ -52,7 +52,7 @@ The Style page has four context tabs plus Cleanup.
 | Email | Mail, Outlook, mail.google.com and outlook.office.com, set to Formal |
 | Other | Everything not listed elsewhere. Its tone is your default |
 
-Entries that ship with the app say Built in. Yours say Added by you. A row's instructions and remove buttons show when you point at or Tab to it, and the instructions button stays while the row has instructions. Apps show their real icons, and built-in apps that aren't installed are hidden from the lists.
+Entries that ship with the app say Built in. Yours say Added by you. Open the three-dot menu on a row to show its instructions or remove it. A dot marks a row with saved instructions. Apps show their real icons, and built-in apps that aren't installed are hidden from the lists.
 
 ## Add an app or website rule
 
@@ -67,7 +67,7 @@ The Cleanup tab sets the global level and lists the contexts that override it.
 Instructions are a few sentences of your own that tell Thorough how the text should read, for example "Keep it warm and short" or "Put action items in a bullet list". You can set them in two places:
 
 - **Everywhere.** On the Cleanup tab, under **Instructions**.
-- **One app or website.** Click the list icon on its row on a context tab, or on a row under Your own rules on the Other tab, and write them in the box that opens. An app or website with its own instructions uses those instead of the ones for everywhere.
+- **One app or website.** Open the three-dot menu on its row and choose **Show instructions**. This also works under Your own rules on the Other tab. An app or website with its own instructions uses those instead of the ones for everywhere.
 
 Not sure what to write? Use the **Start from...** menu beside the box. It offers Slack (short and casual, no greeting or sign-off), Keep my wording (only punctuation, capitalization and grammar) and Code comments (terse, no trailing period on a one-line comment). Choosing one fills the box with its text, which you can edit. Nothing is saved until you choose **Save**.
 
@@ -82,10 +82,13 @@ Instructions only change tone, wording style and formatting. Thorough is still t
 
 The app where recording starts decides the rule for that take. Tone and cleanup level each fall through on their own, in this order:
 
-1. Website rules, longest matching domain first. Your own rule beats a context's site, which beats a built-in one.
-2. App rules. Your own rule beats the app's context.
-3. Other, for the cleanup level only.
-4. The global default.
+1. Your website rule, longest matching domain first.
+2. Your app rule.
+3. The context that lists the site.
+4. The context that lists the app.
+5. The default.
+
+For the cleanup level only, an app that no context lists, on a site that no context lists, uses Other's level before the default.
 
 Instructions follow the same order for your own website and app rules, then fall back to the instructions for everywhere. Contexts don't carry instructions.
 

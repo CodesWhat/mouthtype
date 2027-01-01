@@ -16,7 +16,7 @@ function markRequested() {
 function startCountdown() {
   if (!automaticMac || requested) {
     if (!requested) status.textContent = linux
-      ? "On Linux? Open the Linux test-client guide. The Mac ZIP won’t download automatically."
+      ? "On Linux? Open the Linux test-client guide. The Mac app won’t download automatically."
       : "Choose your platform below. Download now gets the Mac app.";
     return;
   }

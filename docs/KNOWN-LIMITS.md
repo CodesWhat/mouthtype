@@ -1,14 +1,14 @@
-# Known limits for 0.14.0
+# Known limits for 0.15.0
 
 > [!NOTE]
-> This page covers what 0.14.0 doesn't promise. Most of it is evidence the maintainer didn't collect, not behavior known to be broken. For fixes to problems you can hit today, see [troubleshooting](TROUBLESHOOTING.md).
+> For help with an issue you can reproduce, see [troubleshooting](TROUBLESHOOTING.md).
 
 ## Not verified
 
 | Area | What isn't verified | Safe assumption |
 | --- | --- | --- |
-| Fresh install | Installing on a Mac that has never run Mouthtype wasn't verified for 0.14.0. That was a maintainer scope decision. The redrawn Setup hasn't been run on a fresh macOS 27.3 install, so what a new user sees there is unverified. | The first-run permission prompts and model downloads were tested only on machines that already had grants and caches, so they may behave differently on yours. |
-| Dictating without Accessibility | It hasn't been tried with Accessibility off in the running app. | Try it in a throwaway field first. Without the access you normally paste with ⌘V yourself. |
+| Fresh install | Setup and model downloads on a Mac that has never run Mouthtype are unverified. | Follow the [install notes](READ-ME.md#install) and try a blank TextEdit document first. |
+| Meeting recording | Recording the built-in mic and system audio was tested with tones. A recording of a live conversation while dictating is unverified. | Wear headphones and check the recording and speaker labels before relying on the transcript or notes. |
 | Password prompts | Some password prompts, such as `sudo` in a terminal, look like ordinary text to Mouthtype. What you say there can be pasted, copied, saved to History or passed to your script, and Send after inserting or a send phrase can send it. | Don't dictate passwords. |
 | Screen lock during a take | Covered by tests, not with a real lock during a take. | Keep the screen unlocked until your text lands, and check History if it doesn't. |
 | Long takes and long files | An hour-long take and a 2 hour file on Whisper haven't been run. | Try a shorter one first, and keep the original file. |
@@ -20,14 +20,13 @@
 | Send after inserting | The list in Settings > Advanced was checked with unit tests and offscreen renders only, never in a live app. | Try it in a throwaway chat before relying on it. Terminals can't confirm a paste, so when you add one Mouthtype uses the send shortcut after something reads the clipboard following the paste, and skips it if nothing does within 2 seconds. It can't tell who read it or whether the text landed, so a clipboard manager can trigger the send early. Other apps send only when Mouthtype can confirm the text landed. Neither has been tried in live apps yet. |
 | Type instead of paste | Typing into the apps on the list was checked with unit tests and renders, never in a live app. Remote desktop and VM clients may type the wrong characters, because the keys carry a placeholder key code. | Try it in a throwaway field before relying on it, and use paste for remote clients. |
 | Say a phrase at the end to send | The spoken send phrase was checked with unit tests, never in a live app. | Try it in a throwaway chat first. It sends only when Mouthtype can confirm the text landed, except in a terminal. Terminals can't confirm a paste, so Mouthtype uses the send shortcut after something reads the clipboard following the paste. It can't tell who read it, so a clipboard manager can trigger the send early. A read before the paste doesn't count, so the shortcut can also be skipped even though the terminal got the text. |
-| New screens | The redrawn Settings, Setup and main window, the Models page, the name accuracy card, the test take, the Microphone page and the cleanup instructions were checked by renders and tests, not all by using them on a device. | They should work as described, but not every one has been run through on a Mac for this release. |
-| Test microphone and file drop | The Test microphone row and dropping a file on Transcribe Audio File were checked with unit tests and renders, not with a real microphone or a real drag. | Use the file picker if a drop doesn't register, and run the test row once before you rely on a new microphone. |
+| New screens | The redrawn Settings, Setup and main window, the Models page, the test take, the Microphone page and the cleanup instructions were checked by renders and tests, not all by using them on a device. | They should work as described, but not every one has been run through on a Mac for this release. |
+| Test microphone and file drop | The Test microphone row and dropping a file on Transcribe File were checked with unit tests and renders, not with a real microphone or a real drag. | Use the file picker if a drop doesn't register, and run the test row once before you rely on a new microphone. |
 | Bluetooth and USB microphones | Not physically verified, including Keep Bluetooth mic ready and Lower under Quiet other audio. Microphone removal, reconnection and sleep are only lightly covered. | Built-in microphones are the tested path. Setup's microphone status can lag a recovered input until you return to the app and refresh it. |
 | History playback | Play/Stop and capture/lifecycle behavior have automated coverage, but speaker output has not been verified on a device. | Missing or expired audio cannot be recreated by playback; text remains available. |
-| Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn Achievements off in Settings > Mac if the toast gets in the way. |
+| Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn off Show trophies in Settings > Mac if the toast gets in the way. |
 | Support links | The menu bar and About panel links were checked in tests, not opened in a live default browser. | They should open GitHub Sponsors and the Donate page in your default browser. |
 | Edit Selection by Voice | Automated tests cover the flow, but it was not run on a device after its final review fixes. | Check the preview before you accept. Nothing changes until you do. |
-| Typing calibration | Scoring is covered by tests, and the Stats card has not been used with VoiceOver. | Your measured speed only affects the time-saved figure. |
 | Speech recognition engine | FluidAudio 0.18.8 was compared with the earlier version on synthetic speech only. | Real recordings, especially long takes, can produce different results. |
 | VoiceOver | Acceptance testing is deferred, including for the redrawn windows. | Controls have accessibility identifiers and render correctly offscreen, but that doesn't show they work with VoiceOver. |
 | Update installation | Other macOS versions and fresh installs aren't verified. | Signed update checks are tested. An update from one release to the next was observed installing and relaunching on one Mac. |
@@ -59,6 +58,15 @@
 - A paste with a numbered list isn't watched by Learn from my corrections, because an app that draws the list itself doesn't keep the numbers as text.
 - An editor that turns a formatted paste back into Markdown, or rewrites it in some other way, can't be confirmed, so Send after inserting and the spoken send phrase don't send there.
 
+## iCloud sync
+
+[iCloud sync](SETTINGS.md#icloud-sync) was tested against the development database with two simulated Macs on one machine. Sync across two physical Macs and end-to-end sync against Production are unverified.
+
+- Changes aren't pushed to your other Macs. Each one picks them up the next time it syncs.
+- A deleted item leaves an encrypted marker in iCloud, which still holds its name, such as the heard form or website, until you use **Delete from iCloud…**.
+- Transforms from two Macs can end up with the same name, or more than 20 of them.
+- The order of the apps and sites in a Style context isn't synced.
+
 ## Secure Input
 
 - Secure Input safeguards depend on the destination's accessibility metadata. A missing subrole can still be accepted when the app reports an allowed text role without secure or protected markers and no lookup failed. Requiring a writable value or a caret range has not been validated as a stronger discriminator.
@@ -79,7 +87,7 @@
 - **Accepted on one desk only.** The Linux client targets x86_64 Arch/Omarchy with Hyprland and PipeWire. The full flow (microphone takes, pill, paste delivery, file import and local cleanup) ran on one Arch/Omarchy desk. HiDPI, multi-monitor, other distros and other compositors haven't been tried, and automated tests use fake capture, fake engines and sockets.
 - **Fast and Thorough cleanup are slower than on the Mac.** Basic is on by default. Fast (S1-mini) and Thorough (Qwen3 4B, not the Mac's Gemma) run on the CPU through a local llama.cpp server, after an explicit prepare step. Thorough took about 2.7 seconds for a short take on the maintainer's test machine and 38 seconds at 220 words, while its time budget is capped at 30 seconds, so long takes (roughly 140 words and up) are likely to time out and keep the Basic text. The Basic text is kept when a model times out, fails, or its output trips the guards that check for dropped negations, numbers and names. Those guards are heuristics and can miss a changed word.
 - **Delivery is recovery-only until you choose otherwise.** The Omarchy plugin asks on first open whether to paste; typing is opt-in. Hyprland window identity doesn't show which field has focus or whether it's a password field, so there's no secure-field detection or insertion check, and a successful helper exit doesn't prove the text landed.
-- **Paste restore is partial.** The earlier clipboard is put back only if it was text. An image or file clipboard is overwritten and not restored, a password manager's sensitive hint isn't carried over, and a slow target can read the restored text instead.
+- **Paste restore is partial.** The earlier clipboard is put back only if it was text. If the clipboard holds an image or files, Mouthtype leaves it alone and keeps the text in recovery instead of pasting. A password manager's sensitive hint isn't carried over, and a slow target can read the restored text instead.
 - **Raw hold bindings aren't ordered.** The hold examples in `hyprland.lua`, `hyprland-legacy.conf` and the client README launch separate press and release clients with no ordering, so a delayed press can start recording after the key is up. The Omarchy plugin's hold shortcut goes through its own ordered wrapper, and automated tests confirm a press delivered after its release never leaves a take recording, in every arrival order of rapid taps. Neither has been tested on real Hyprland hardware. Use toggle with the raw examples.
 - **The pill can stall during delivery.** Delivery runs while the session holds its lock, so status and the pill can freeze for a few seconds during a paste, and up to 15 seconds if `wtype` hangs.
 - **Imported files go through the system `ffmpeg`.** One WAV, AIFF or M4A file up to 10 minutes and 512 MB is accepted, with no cleanup pass. The content check also lets MP4-family containers through as M4A and decodes only their first audio stream.

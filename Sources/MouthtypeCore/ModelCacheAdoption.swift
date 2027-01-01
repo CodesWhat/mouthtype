@@ -15,6 +15,8 @@ enum ModelCacheAdoption {
         case noCache
         /// A required file is missing, differs, or a `.partial` download is left behind.
         case incomplete
+        /// The cache lock is held by another operation or unavailable.
+        case lockUnavailable
         /// The bundled manifest has no entry for this pin's repo and revision.
         case noManifest
     }
@@ -52,24 +54,30 @@ enum ModelCacheAdoption {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else { return .noCache }
-        let marker = folder.appendingPathComponent(markerName)
-        if fm.fileExists(atPath: marker.path) { return .hasMarker }
-        guard let entry = manifest?.repos[pin.repo], entry.revision == pin.revision, !entry.files.isEmpty else { return .noManifest }
-
-        let complete = await Task.detached(priority: .utility) { verify(folder: folder, files: entry.files) }.value
-        guard complete else { return .incomplete }
-        do {
-            try Data((pin.revision + "\n").utf8).write(to: marker, options: .atomic)
-        } catch {
-            return .incomplete
-        }
-        return .adopted
+        return await Task.detached(priority: .utility) {
+            ModelKeeper.withLockIfAvailable(folder) {
+                let marker = folder.appendingPathComponent(markerName)
+                if fm.fileExists(atPath: marker.path) { return .hasMarker }
+                guard let entry = manifest?.repos[pin.repo], entry.revision == pin.revision, !entry.files.isEmpty else { return .noManifest }
+                guard verify(folder: folder, files: entry.files) else { return .incomplete }
+                do {
+                    try Data((pin.revision + "\n").utf8).write(to: marker, options: .atomic)
+                } catch {
+                    return .incomplete
+                }
+                return .adopted
+            } ?? Outcome.lockUnavailable
+        }.value
     }
 
     /// Every manifest file must be present with its recorded size and content id, and no `.partial` files may remain.
     /// Files outside the manifest are ignored; FluidAudio never loads them.
     static func verify(folder: URL, files: [Manifest.File]) -> Bool {
-        guard !hasPartialFiles(in: folder) else { return false }
+        !hasPartialFiles(in: folder) && filesMatch(folder: folder, files: files)
+    }
+
+    /// Each file is there with its recorded size and content id. Sizes come first, so a mismatch is cheap to reject.
+    static func filesMatch(folder: URL, files: [Manifest.File]) -> Bool {
         var present: [(URL, Manifest.File)] = []
         for file in files {
             let url = folder.appendingPathComponent(file.path)

@@ -113,36 +113,84 @@ public final class CustomTransformStore: @unchecked Sendable {
     /// Adds a transform, or replaces the saved one whose id is `replacing`. Validates against the saved list first.
     @discardableResult
     public func save(name: String, instruction: String, replacing id: String? = nil) throws -> CustomTransform {
-        try lock.withLock {
-            let current = try read()
-            let made = try CustomTransform.make(name: name, instruction: instruction, existing: current, replacing: id)
-            var next = current
-            if let index = next.firstIndex(where: { $0.id == made.id }) { next[index] = made } else { next.append(made) }
-            try write(next)
-            return made
+        try LibraryLock.saving(in: url.deletingLastPathComponent()) {
+            try lock.withLock {
+                let current = try read()
+                let made = try CustomTransform.make(name: name, instruction: instruction, existing: current, replacing: id)
+                var next = current
+                if let index = next.firstIndex(where: { $0.id == made.id }) { next[index] = made } else { next.append(made) }
+                try write(next)
+                return made
+            }
         }
     }
 
-    public func remove(id: String) throws {
-        try lock.withLock {
-            let current = try read()
-            guard current.contains(where: { $0.id == id }) else { return }
-            try write(current.filter { $0.id != id })
+    /// What `remove` took out, so `restore` can put it back.
+    public struct Removed: Sendable, Equatable {
+        public let transform: CustomTransform
+        public let index: Int
+        /// What the list held before. Sync can keep two with one name and more than the cap, and putting one back may do the same.
+        let sharedName: Bool
+        let count: Int
+    }
+
+    /// Nil when there is none with this id.
+    @discardableResult
+    public func remove(id: String) throws -> Removed? {
+        try LibraryLock.saving(in: url.deletingLastPathComponent()) {
+            try lock.withLock { () -> Removed? in
+                let current = try read()
+                guard let index = current.firstIndex(where: { $0.id == id }) else { return nil }
+                let found = current[index]
+                let key = CustomTransform.nameKey(found.name)
+                try write(current.filter { $0.id != id })
+                return Removed(
+                    transform: found, index: index, sharedName: current.filter { CustomTransform.nameKey($0.name) == key }.count > 1,
+                    count: current.count)
+            }
         }
+    }
+
+    /// Puts a removed transform back where it was, or at the end when the list is now shorter. Its name must still be free and
+    /// there must still be room.
+    public func restore(_ removed: Removed) throws {
+        try LibraryLock.saving(in: url.deletingLastPathComponent()) {
+            try lock.withLock {
+                var next = try read()
+                let back = removed.transform
+                guard !next.contains(where: { $0.id == back.id }) else { return }
+                let key = CustomTransform.nameKey(back.name)
+                if !removed.sharedName, next.contains(where: { CustomTransform.nameKey($0.name) == key }) {
+                    throw CustomTransform.Problem.duplicateName
+                }
+                guard next.count < max(CustomTransform.maxCount, removed.count) else { throw CustomTransform.Problem.tooMany }
+                next.insert(back, at: min(removed.index, next.count))
+                try write(next)
+            }
+        }
+    }
+
+    /// Writes the whole list, for sync, which already holds the library lock.
+    func replace(with transforms: [CustomTransform], marks: Bool) throws {
+        try lock.withLock { try write(transforms, marks: marks) }
     }
 
     private func read() throws -> [CustomTransform] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         do {
-            let data = try Data(contentsOf: url)
-            return try JSONDecoder().decode(FileFormat.self, from: data).transforms
+            return try Self.transforms(in: Data(contentsOf: url))
         } catch {
             throw Failure.unreadable(error.localizedDescription)
         }
     }
 
-    private func write(_ transforms: [CustomTransform]) throws {
+    static func transforms(in data: Data) throws -> [CustomTransform] {
+        try JSONDecoder().decode(FileFormat.self, from: data).transforms
+    }
+
+    private func write(_ transforms: [CustomTransform], marks: Bool = true) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if marks { try SyncMarker.noteStart(of: url, kind: .transform) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(FileFormat(transforms: transforms)).write(to: url, options: .atomic)

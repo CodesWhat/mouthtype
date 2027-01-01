@@ -45,7 +45,7 @@ import MouthtypeCore
 
     private func model(extras: AchievementExtras, snapshot: StatsSnapshot, defaults: UserDefaults) async -> AchievementModel {
         let model = AchievementModel(defaults: defaults)
-        await model.refresh(snapshot: snapshot, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) { _ in extras }
+        await model.refresh(snapshot: snapshot, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) { extras }
         return model
     }
 
@@ -88,7 +88,9 @@ import MouthtypeCore
     @Test func richFixtureShowsHiddenEarnsAndBeforeTrophiesDates() async throws {
         let defaults = isolatedDefaults()
         var extras = screenshotExtras
-        extras.calibrated = true
+        defaults.set(["honest_baseline": "2026-10-09"], forKey: AchievementStore.earnedKey)
+        defaults.set(["honest_baseline"], forKey: AchievementStore.approximateKey)
+        defaults.set(["honest_baseline"], forKey: AchievementStore.seenKey)
         extras.nightOwlDay = "2026-10-09"
         extras.handsFreeCount = 3
         extras.handsFreeFirstDay = "2026-09-24"
@@ -125,8 +127,8 @@ import MouthtypeCore
         stats.achievements.setEnabled(false)
         await stats.load()
         stats.achievements.setEnabled(true)
-        await stats.achievements.refresh(snapshot: fixed, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) { _ in found }
-        #expect(stats.achievements.trophies.count == 18)
+        await stats.achievements.refresh(snapshot: fixed, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) { found }
+        #expect(stats.achievements.trophies.count == 17)
         let model = SettingsModel(defaults: defaults, stats: stats)
         model.page = .stats
         FontRegistry.registerBundledFonts()
@@ -166,12 +168,10 @@ import MouthtypeCore
         try SettingsRender.save(bitmap, name: "icons-\(dark ? "dark" : "light")")
     }
 
-    @Test func hiddenShelfDrawsOneLineAndSwitchedOffDrawsNothing() async throws {
+    @Test func switchedOffDrawsNoTrophies() async throws {
         let defaults = isolatedDefaults()
         let snapshot = screenshotSnapshot
         let model = await model(extras: screenshotExtras, snapshot: snapshot, defaults: defaults)
-        model.setShelfHidden(true)
-        try render(snapshot, model: model, dark: false, height: 1_300, name: "shelf-hidden-light")
         model.setEnabled(false)
         try render(snapshot, model: model, dark: false, height: 1_300, name: nil)
         #expect(model.entries.isEmpty)

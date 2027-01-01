@@ -126,6 +126,24 @@ for (const [url, path] of PAGES) {
   });
 }
 
+test("our test visit marks the page view and the click with the fixed label", async ({
+  page,
+  analytics,
+}) => {
+  await stayOnDownloadPage(page);
+  await page.goto("/download/?utm_source=codeswhat-test&utm_medium=email");
+  await waitForEvent(analytics, "$pageview");
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault());
+  });
+  await page.locator("[data-download]").click();
+  await waitForEvent(analytics, "cta activated");
+  for (const event of sentEvents(analytics)) {
+    expect(event.properties.utm_source).toBe("codeswhat-test");
+    expect(event.properties).not.toHaveProperty("utm_medium");
+  }
+});
+
 test("keeps only the referring hostname", async ({ page, analytics }) => {
   await page.goto("/", { referer: "https://news.ycombinator.com/item?id=123456" });
   const [pageview] = await waitForEvent(analytics, "$pageview");

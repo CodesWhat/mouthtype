@@ -14,12 +14,12 @@ struct FormattedPasteSection: View {
                 appRow(bundleID)
             }
             SettingsRow(.formattedApps) { addButton }
-            if let error = model.formattedPasteError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.formattedPasteError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseFormattedPasteApplication).buttonStyle(.settings).fixedSize()
+        Button("Add app…", action: model.chooseFormattedPasteApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that gets formatted text").accessibilityIdentifier("settings-formatted-paste-add")
     }
 

@@ -6,7 +6,7 @@ Transforms come in two kinds. Phrases insert text you've saved when you say a tr
 
 A phrase is something you say plus the exact text Mouthtype types instead. For example, say "my work email" and get your email address, alone or inside a sentence.
 
-1. Choose **New transform**.
+1. Choose **New phrase**.
 2. Fill in **When you say** (the trigger) and **Type instead** (the text to insert).
 3. Press <kbd>Command</kbd>+<kbd>Return</kbd> to save, or <kbd>Esc</kbd> to cancel.
 
@@ -57,7 +57,7 @@ Nothing pastes automatically.
 
 The AI transforms run on the Thorough model on your Mac, with one fixed instruction each. Your own custom transforms (below) take a free-form instruction you write. Limits:
 
-- Without the Thorough model downloaded, they're disabled and a note says why. Download it in Settings.
+- Without the Thorough model downloaded, they're disabled and a note says why. Choose Thorough under Style, Cleanup tab, and download it.
 - The limit is 16,000 characters.
 - The text stays in memory until the panel closes and never goes into your history.
 
@@ -91,7 +91,7 @@ Click **Done** to preview the result. **Cancel** leaves the field alone. **Accep
 
 ## Your own transforms
 
-On the Transforms page, **Your transforms** holds instructions you write yourself, like "Turn this into a bullet list" or "Translate to Spanish". Choose **New custom transform**, give it a name and an instruction, and save. It shows up in the Transform Selection menu below the built-ins, and as a chip in the panel. It needs the Thorough model like the other AI transforms, and you review the result before anything is replaced. If the model doesn't return a usable edit, the panel says so and nothing is offered to accept. You can save up to 20.
+On the Transforms page, **Your transforms** holds instructions you write yourself, like "Turn this into a bullet list" or "Translate to Spanish". Choose **New transform**, give it a name and an instruction, and save. It shows up in the Transform Selection menu below the built-ins, and as a chip in the panel. It needs the Thorough model like the other AI transforms, and you review the result before anything is replaced. If the model doesn't return a usable edit, the panel says so and nothing is offered to accept. You can save up to 20.
 
 ## Related
 

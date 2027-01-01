@@ -127,7 +127,7 @@ public final class MCPServer {
         var description: String {
             switch self {
             case .search: "Search up to 20 matching saved transcripts, newest first."
-            case .last: "Read the last delivered take still in history."
+            case .last: "Read the latest take still in History, even if it didn't paste."
             case .spelling: "Add a saved spelling without replacing an existing entry."
             case .file: "Transcribe a local audio or video file without saving it in history."
             }
@@ -217,8 +217,9 @@ public final class MCPServer {
         case .success(let value):
             text = value
             failed = false
-        case .failure:
-            text = tool == .spelling ? "Could not add spelling. Check for a duplicate or invalid entry." : "Could not complete the requested operation."
+        case .failure(let error):
+            let general = tool == .spelling ? "Could not add spelling. Check for a duplicate or invalid entry." : "Could not complete the requested operation."
+            text = error is LibraryLock.Busy ? error.localizedDescription : general
             failed = true
         }
         return Self.message(id, "result", ["content": [["type": "text", "text": text]], "isError": failed])

@@ -121,6 +121,24 @@ struct SettingsImportResult: Equatable {
 }
 
 @MainActor enum SettingsTransferEngine {
+    /// A saved speed can be recovered from an older file but isn't carried by new exports or sync.
+    private static let legacyTypingSpeed = PortableSetting.make(
+        TypingBaselinePreference.key, "Saved typing speed", keys: [],
+        read: { defaults -> Double?? in
+            let speed = defaults.double(forKey: TypingBaselinePreference.key)
+            return .some(TypingBaselinePreference.validWPM.contains(speed) ? speed : nil)
+        },
+        normalize: { speed in
+            guard let speed, TypingBaselinePreference.validWPM.contains(speed) else { return nil }
+            return .some(speed)
+        },
+        describe: { "\(($0 ?? StatsEngine.defaultTypingWPM).formatted(.number)) words per minute" },
+        apply: { speed, model in
+            model.defaults.set(speed, forKey: TypingBaselinePreference.key)
+            model.stats.typingBaselineChanged()
+            return nil
+        })
+
     static func export(from model: SettingsModel, app: String = AppInfo.version) throws -> Data {
         var file = SettingsFile()
         for setting in PortableSettings.all {
@@ -139,7 +157,7 @@ struct SettingsImportResult: Equatable {
 
     static func plan(_ file: SettingsFile, for model: SettingsModel) -> SettingsImportPlan {
         var plan = SettingsImportPlan()
-        planSettings(file, defaults: model.defaults, keyCharacters: model.keyCharacters, into: &plan)
+        planSettings(file.settings, defaults: model.defaults, keyCharacters: model.keyCharacters, into: &plan)
         do {
             try planSpellings(file.dictionary, store: model.spellings?.store, into: &plan)
             try planPhrases(file.phrases, store: model.phrases?.store, into: &plan)
@@ -162,7 +180,8 @@ struct SettingsImportResult: Equatable {
         // The dictation shortcut is first. The other shortcuts were checked against its new value, so they need it.
         var shortcutRefused = false
         for change in plan.changes {
-            guard let setting = PortableSettings.named(change.name) else { continue }
+            let setting = change.name == legacyTypingSpeed.name ? legacyTypingSpeed : PortableSettings.named(change.name)
+            guard let setting else { continue }
             if shortcutRefused, change.name.hasPrefix("shortcut.") {
                 result.notApplied.append(.init(label: change.label, reason: "Left as it was, because the shortcut couldn't be changed."))
             } else if let reason = setting.apply(change.value, model) {
@@ -181,18 +200,26 @@ struct SettingsImportResult: Equatable {
     }
 
     private static func saveLibraries(_ plan: SettingsImportPlan, model: SettingsModel) throws {
+        guard !plan.spellings.isEmpty || !plan.phrases.isEmpty,
+            let folder = (model.spellings?.store.url ?? model.phrases?.store.url)?.deletingLastPathComponent()
+        else { return }
+        // Both libraries are in this folder. One lock covers the pair, so the rollback can't undo another writer's change.
+        try LibraryLock.saving(in: folder) { try saveLocked(plan, model: model) }
+    }
+
+    private static func saveLocked(_ plan: SettingsImportPlan, model: SettingsModel) throws {
         let vocabulary = model.spellings?.store
         if !plan.spellings.isEmpty, let vocabulary {
             let rows = plan.spellings.enumerated().map { SpellingImportPreview.Row(id: $0.offset + 1, rule: $0.element, status: .add) }
-            try vocabulary.importSpellings(SpellingImportPreview(rows: rows, problem: nil, originalContents: plan.dictionaryContents))
+            try vocabulary.importSpellingsHoldingLock(SpellingImportPreview(rows: rows, problem: nil, originalContents: plan.dictionaryContents))
         }
         guard !plan.phrases.isEmpty, let store = model.phrases?.store else { return }
         do {
-            try store.importPhrases(plan.phrases, expecting: plan.savedPhrases)
+            try store.importPhrasesHoldingLock(plan.phrases, expecting: plan.savedPhrases)
         } catch {
             // The spellings went in first; take them out again so a failed import leaves nothing behind.
             if !plan.spellings.isEmpty, let vocabulary {
-                do { try vocabulary.restore(contents: plan.dictionaryContents) } catch {
+                do { try vocabulary.restoreHoldingLock(contents: plan.dictionaryContents) } catch {
                     throw SettingsFile.Refusal(message: "The phrases couldn't be saved, but the new spellings were. Delete them on the Dictionary page if you don't want them.")
                 }
             }
@@ -201,11 +228,16 @@ struct SettingsImportResult: Equatable {
     }
 
     private static func planSettings(
-        _ file: SettingsFile, defaults: UserDefaults, keyCharacters: (UInt16, Bool) -> String?, into plan: inout SettingsImportPlan
+        _ settings: [String: SettingsValue], defaults: UserDefaults, keyCharacters: (UInt16, Bool) -> String?, into plan: inout SettingsImportPlan
     ) {
-        for name in file.settings.keys where PortableSettings.named(name) == nil { plan.unknown += 1 }
-        for setting in PortableSettings.all {
-            guard let given = file.settings[setting.name] else { continue }
+        var incoming = settings
+        incoming.removeValue(forKey: "app.advancedOptions")
+        if incoming.removeValue(forKey: "trophies.hideShelf") == .bool(true) {
+            incoming["trophies.achievements"] = .bool(false)
+        }
+        for name in incoming.keys where name != legacyTypingSpeed.name && PortableSettings.named(name) == nil { plan.unknown += 1 }
+        for setting in PortableSettings.all + [legacyTypingSpeed] {
+            guard let given = incoming[setting.name] else { continue }
             guard var value = setting.validate(given) else {
                 plan.skipped.append(.init(label: setting.label, reason: "The value in the file isn't valid."))
                 continue
@@ -294,7 +326,7 @@ struct SettingsImportResult: Equatable {
 
         func conflict(_ preset: Preset, _ choice: String, dictation: DictationShortcut?, others: [(String, GlobalShortcuts.Shortcut)]) -> String? {
             guard let combo = preset.combo(choice) else { return nil }
-            var holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [("Paste Last", .pasteLast), ("Copy Last", .copyLast)]
+            var holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [("Paste Last Take", .pasteLast), ("Copy Last Take", .copyLast)]
             if let dictation, !dictation.isModifier, let held = ToneShortcut.carbon(dictation) { holders.append(("the dictation shortcut", held)) }
             holders += others.map { (name: $0.0, shortcut: $0.1) }
             return ToneShortcut.conflict(

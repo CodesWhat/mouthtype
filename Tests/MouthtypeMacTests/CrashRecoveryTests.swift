@@ -134,6 +134,35 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
 
 @MainActor
 @Suite struct CrashRecoveryTests {
+    /// The launch's scrub, which runs with no speech model. The secure take is the newer one: ended here, it would count as
+    /// later activity and take the ordinary one's offer away.
+    @Test func thePasswordScrubNeedsNoOfferAndLeavesTheOfferAsItWas() async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let ordinary = try rig.seed(ago: 90)
+        let secure = try rig.seed(ago: 60)
+        try rig.store.scrubSecureTake(secure)
+        try rig.store.recordTranscription(
+            secure,
+            TranscriptionRecord(
+                transcription: Transcription(text: "hunter two", words: [], processingSeconds: 0.1, engineID: "t"),
+                rawText: "hunter two"))
+        try rig.archive.appendPartial(samples: [Float](repeating: 0.2, count: 4_000), id: secure)
+
+        await rig.recovery.scrubSecureTakes()
+
+        let row = try #require(try rig.store.dictation(id: secure))
+        #expect(row.rawText == nil && row.isSecure == true && row.status == .transcribed)
+        #expect(!FileManager.default.fileExists(atPath: rig.archive.url(for: secure).path))
+        #expect(!FileManager.default.fileExists(atPath: rig.archive.partialURL(for: secure).path))
+        #expect(FileManager.default.fileExists(atPath: rig.archive.url(for: ordinary).path))
+        #expect(rig.cards.presented.isEmpty)
+
+        let scan = await rig.recovery.offerIfNeeded()
+        #expect(scan?.newest?.id == ordinary)
+        #expect(try rig.store.dictation(id: secure)?.status == .failed)
+    }
+
     @Test func recoveryWithoutCapturedAppUsesGlobalTone() async throws {
         var styles = AppCleanupStyles()
         try styles.set(bundleID: "com.apple.Notes", appName: "Notes", style: StylePreset.veryCasual.options)

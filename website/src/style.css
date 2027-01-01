@@ -618,6 +618,9 @@ footer {
   color: inherit;
   text-decoration: underline;
 }
+.footer-bottom .analytics-note {
+  flex-basis: 100%;
+}
 @media (min-width: 1450px) {
   .hero {
     min-height: 640px;

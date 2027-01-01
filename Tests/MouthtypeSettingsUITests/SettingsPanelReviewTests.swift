@@ -28,24 +28,19 @@ import Testing
         return MicrophoneSettingsModel(defaults: TestDefaults.make("PanelReviewMic"), devices: { devices }, defaultInput: { 2 })
     }
 
-    @Test func theHealthGlobeRowAndTheSpellingHintLandOnTheirRows() {
-        let model = model("PanelReveal")
-        for row in [SettingID.remapFn, .boostWords] {
-            model.revealAdvanced(row)
-            #expect(model.settingsOpen && model.modalPage == .advanced && model.settingsRevealed == row)
-        }
-    }
-
-    @Test func theFallbackSwitchIsFoundAndLeadsToTheListWhileItIsOff() async throws {
+    @Test func prioritySearchLeadsToThePickerUntilTheListIsActive() async throws {
         let microphone = twoMicrophones()
         let model = model("PanelFallback", microphone: microphone)
         func entry() throws -> SettingEntry {
             try #require(SettingsCatalog(model: model, actions: SettingsActions()).search("system default if no listed").first)
         }
         #expect(try entry().id == .priorityFallback)
-        #expect(try entry().anchor == .microphonePriority)
+        let priority = SettingsCatalog(model: model, actions: SettingsActions()).search("priority list").first
+        #expect(priority?.id == .microphonePriority && priority?.anchor == .microphone)
+        #expect(try entry().anchor == .microphone)
         microphone.choose(.priorityList)
         #expect(try entry().anchor == .priorityFallback)
+        #expect(SettingsCatalog(model: model, actions: SettingsActions())[.microphonePriority]?.anchor == .microphonePriority)
         model.selectModal(.microphone)
         model.openSettings(.microphone)
         let log = SettingsRowLog()
@@ -78,8 +73,21 @@ import Testing
         #expect(catalog.search("password fields").contains { $0.id == .sendApps })
         #expect(catalog.search("split pastes stay plain").map(\.id) == [.formattedApps])
         #expect(catalog.search("Mouthtype doesn't wait for it").map(\.id) == [.runScript])
-        #expect(catalog.search("device change during recording").map(\.id) == [.microphonePriority])
-        #expect(catalog.search("either limit is reached").map(\.id) == [.keepText, .keepAudio, .audioSize])
+        #expect(catalog.search("recording stops there").map(\.id) == [.microphonePriority])
+        #expect(catalog.search("cleared for good").map(\.id) == [.keepText, .keepAudio, .audioSize])
+    }
+
+    @Test func recordingLimitRowsAndPopupsShareATitle() {
+        let catalog = SettingsCatalog(model: model("PanelLimits"), actions: SettingsActions())
+        #expect(AudioRetentionSection.ageTitle == "Keep recordings for" && AudioRetentionSection.sizeTitle == "Recording size limit")
+        #expect(catalog.search(AudioRetentionSection.ageTitle).first?.title == AudioRetentionSection.ageTitle)
+        #expect(catalog.search(AudioRetentionSection.sizeTitle).first?.title == AudioRetentionSection.sizeTitle)
+    }
+
+    @Test func theOldNameStillFindsTheTrophiesSetting() {
+        let catalog = SettingsCatalog(model: model("PanelTrophies"), actions: SettingsActions())
+        #expect(catalog.search("achievements").map(\.id) == [.achievements])
+        #expect(catalog.search("achievements").first?.title == "Show trophies")
     }
 
     @Test func importedHistoryIsFoundBeforeAdvancedHasBeenOpened() async throws {
@@ -95,6 +103,7 @@ import Testing
         let (_, window) = SettingsRender.host(SettingsModalView(model: model), dark: false, size: NSSize(width: 960, height: 640))
         defer { withExtendedLifetime(window) {} }
         #expect(await awaitCondition { model.historyImport.importedCount == 1 })
+        // The note under the recording limits mentions imported takes too, and the row named for them still comes first.
         #expect(SettingsCatalog(model: model, actions: SettingsActions()).search("remove imported").first?.id == .importedHistory)
     }
 

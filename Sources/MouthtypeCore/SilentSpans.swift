@@ -52,10 +52,7 @@ enum SilentSpans {
             return lower / length..<(upper + length - 1) / length
         }
         func isLoud(_ range: Range<Int>) -> Bool { levels[range].contains { $0 > threshold } }
-        func isFlat(_ range: Range<Int>) -> Bool {
-            levels[range].allSatisfy { $0 == 0 }
-                || Self.isFlat(levels[range], under: flatRatio) && Self.isFlat(filtered[range], under: filteredFlatRatio)
-        }
+        func isFlat(_ range: Range<Int>) -> Bool { Self.isFlat(levels[range], filtered: filtered[range]) }
         /// The span's own test, before the audio around it is looked at.
         func seemsSilent(_ span: (start: Double, end: Double)) -> Bool {
             if !audio.isEmpty, span.start >= duration + margin { return true }
@@ -109,13 +106,18 @@ enum SilentSpans {
         return silent
     }
 
+    /// Whether these frames are flat, both as recorded and with the low frequencies filtered out, or are digital silence.
+    static func isFlat(_ levels: ArraySlice<Float>, filtered: ArraySlice<Float>) -> Bool {
+        levels.allSatisfy { $0 == 0 } || isFlat(levels, under: flatRatio) && isFlat(filtered, under: filteredFlatRatio)
+    }
+
     private static func isFlat(_ levels: ArraySlice<Float>, under ratio: Float) -> Bool {
         let sorted = levels.sorted()
         return sorted[sorted.count - 1] < ratio * sorted[sorted.count / 10]
     }
 
     /// The RMS of each frame of `x[i] - preEmphasis * x[i - 1]`. The first sample counts as its own predecessor.
-    private static func levels(of audio: [Float], preEmphasis: Float) -> [Float] {
+    static func levels(of audio: [Float], preEmphasis: Float) -> [Float] {
         let length = SilenceTrimmer.frameLength
         return audio.withUnsafeBufferPointer { samples in
             (0..<(samples.count + length - 1) / length).map { f in
