@@ -137,7 +137,7 @@ These show under **Settings → Mac → iCloud sync**. A line that starts "Last 
 | Mouthtype couldn't write to your library folder, so nothing was saved. | Check free disk space and that you can write to `~/Library/Application Support/Mouthtype`. |
 | Some changes from your other Macs couldn't be added on this Mac. | Something clashes here or can't be kept exactly, such as a shortcut already in use or a full phrase list. Change it, then click **Sync now**. Update Mouthtype if another Mac is newer. |
 | iCloud sync isn't available on this Mac. | Quit and reopen Mouthtype. If it stays, report it. |
-| This build of Mouthtype doesn't have iCloud sync. | Use a build with iCloud set up. |
+| This build of Mouthtype doesn't have iCloud sync. | Install the [signed Mac release](https://mouthtype.app/download), or set up iCloud signing for your own build. |
 | iCloud couldn't sync. | The rest of the line is what iCloud reported. Click **Sync now** later. |
 | Deleted from iCloud. | The delete worked. |
 | Your data may still be in iCloud. Try again to be sure. | The delete didn't finish. Sync stays off. Fix what the first part of the message says, then click **Delete from iCloud…** again. |

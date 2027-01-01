@@ -1,4 +1,14 @@
-Mouthtype 0.14.0
+Mouthtype 0.15.0
+
+Record a meeting from the menu. Mouthtype asks before it starts recording your mic and the audio your Mac plays. Name the speakers in the transcript and use Make notes for a summary and action items. The Thorough model writes the notes on your Mac.
+
+Turn on iCloud sync to use your spellings, phrases, transforms, Style rules and many settings on your other Macs. Sync is off by default. Your recordings, history and automatic sending preferences stay on each Mac.
+
+Filter saved takes by date in Home. You can also type a question in English to search for the words in it.
+
+Advanced is always visible in Settings. Show trophies now controls both the shelf and notifications. Mouthtype picks up more quiet speech, including words after a knock or a click.
+
+Earlier in 0.14.0:
 
 Accessibility is now optional. Without Accessibility, Mouthtype normally copies your dictation for you to paste with ⌘V. Your shortcut then has to be a key with ⌘, ⌥ or ⌃, or a function key. It can't identify password fields in this mode, so don't dictate passwords.
 

@@ -4,7 +4,7 @@ Install Mouthtype, set up its permissions and dictate your first sentence.
 
 ## What you need
 
-An Apple Silicon Mac running macOS 26 or later. That's the only supported setup for the current release, 0.14.0.
+An Apple Silicon Mac running macOS 26 or later. That's the only supported setup for Mouthtype 0.15.0.
 
 ## Install
 

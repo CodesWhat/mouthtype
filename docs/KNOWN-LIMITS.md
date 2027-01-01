@@ -1,14 +1,14 @@
-# Known limits for 0.14.0
+# Known limits for 0.15.0
 
 > [!NOTE]
-> This page covers what 0.14.0 doesn't promise. Most of it is evidence the maintainer didn't collect, not behavior known to be broken. For fixes to problems you can hit today, see [troubleshooting](TROUBLESHOOTING.md).
+> For help with an issue you can reproduce, see [troubleshooting](TROUBLESHOOTING.md).
 
 ## Not verified
 
 | Area | What isn't verified | Safe assumption |
 | --- | --- | --- |
-| Fresh install | Installing on a Mac that has never run Mouthtype wasn't verified for 0.14.0. That was a maintainer scope decision. The redrawn Setup hasn't been run on a fresh macOS 27.3 install, so what a new user sees there is unverified. | The first-run permission prompts and model downloads were tested only on machines that already had grants and caches, so they may behave differently on yours. |
-| Dictating without Accessibility | It hasn't been tried with Accessibility off in the running app. | Try it in a throwaway field first. Without the access you normally paste with ⌘V yourself. |
+| Fresh install | Setup and model downloads on a Mac that has never run Mouthtype are unverified. | Follow the [install notes](READ-ME.md#install) and try a blank TextEdit document first. |
+| Meeting recording | Recording the built-in mic and system audio was tested with tones. A recording of a live conversation while dictating is unverified. | Wear headphones and check the recording and speaker labels before relying on the transcript or notes. |
 | Password prompts | Some password prompts, such as `sudo` in a terminal, look like ordinary text to Mouthtype. What you say there can be pasted, copied, saved to History or passed to your script, and Send after inserting or a send phrase can send it. | Don't dictate passwords. |
 | Screen lock during a take | Covered by tests, not with a real lock during a take. | Keep the screen unlocked until your text lands, and check History if it doesn't. |
 | Long takes and long files | An hour-long take and a 2 hour file on Whisper haven't been run. | Try a shorter one first, and keep the original file. |
@@ -24,7 +24,7 @@
 | Test microphone and file drop | The Test microphone row and dropping a file on Transcribe File were checked with unit tests and renders, not with a real microphone or a real drag. | Use the file picker if a drop doesn't register, and run the test row once before you rely on a new microphone. |
 | Bluetooth and USB microphones | Not physically verified, including Keep Bluetooth mic ready and Lower under Quiet other audio. Microphone removal, reconnection and sleep are only lightly covered. | Built-in microphones are the tested path. Setup's microphone status can lag a recovered input until you return to the app and refresh it. |
 | History playback | Play/Stop and capture/lifecycle behavior have automated coverage, but speaker output has not been verified on a device. | Missing or expired audio cannot be recreated by playback; text remains available. |
-| Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn Achievements off in Settings > Mac if the toast gets in the way. |
+| Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn off Show trophies in Settings > Mac if the toast gets in the way. |
 | Support links | The menu bar and About panel links were checked in tests, not opened in a live default browser. | They should open GitHub Sponsors and the Donate page in your default browser. |
 | Edit Selection by Voice | Automated tests cover the flow, but it was not run on a device after its final review fixes. | Check the preview before you accept. Nothing changes until you do. |
 | Speech recognition engine | FluidAudio 0.18.8 was compared with the earlier version on synthetic speech only. | Real recordings, especially long takes, can produce different results. |
@@ -60,7 +60,7 @@
 
 ## iCloud sync
 
-These apply to a build that has [iCloud sync](SETTINGS.md#icloud-sync).
+[iCloud sync](SETTINGS.md#icloud-sync) was tested against the development database with two simulated Macs on one machine. Sync across two physical Macs and end-to-end sync against Production are unverified.
 
 - Changes aren't pushed to your other Macs. Each one picks them up the next time it syncs.
 - A deleted item leaves an encrypted marker in iCloud, which still holds its name, such as the heard form or website, until you use **Delete from iCloud…**.
