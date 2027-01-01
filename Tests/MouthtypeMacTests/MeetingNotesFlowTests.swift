@@ -296,7 +296,7 @@ private struct OneSpeaker: SpeakerDiarizing {
         #expect(transcription.notes == earlier && transcription.hasResult && transcription.state == .finished)
     }
 
-    @Test(arguments: ["remove", "close", "clear"])
+    @Test(arguments: ["remove", "close"])
     func leavingTheListOrClosingTheWindowStopsTheNotes(how: String) async throws {
         let (queue, transcription) = try await meeting()
         model.reply = { _ in
@@ -307,7 +307,6 @@ private struct OneSpeaker: SpeakerDiarizing {
         await pollUntil { model.prompts.count == 1 }
         switch how {
         case "remove": queue.remove(queue.items[0].id)
-        case "clear": queue.clearFinished()
         default:
             let window = FileTranscriptionWindow(queue: queue)
             window.windowWillClose(Notification(name: .init("close")))

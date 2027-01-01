@@ -15,6 +15,11 @@ final class MeetingController {
         var startedAt: Date
     }
 
+    struct ArchiveSnapshot {
+        var hasRecordings: Bool
+        var recent: [Recording]
+    }
+
     static let leftoverNote = "This meeting recording was cut off. The audio is recovered. Its transcript won\u{2019}t be saved automatically."
     static var limitText: String {
         let minutes = Int(MeetingRecorder.stopAfter) / 60
@@ -84,22 +89,25 @@ final class MeetingController {
         return isStarting || recorder.state == .starting ? .starting : .idle
     }
 
-    var hasRecordings: Bool { archive.listedFileNames()?.contains { $0.hasSuffix(".wav") } == true }
-
     var recordingsFolder: URL { archive.directory }
 
-    /// The newest finished recordings by when they started, told from their names alone: none of them is read.
-    func newestRecordings(limit: Int = 10) -> [Recording] {
+    /// The Finder item applies to any WAV, while the recent list shows finished recordings whose dates can be read from their names.
+    func archiveSnapshot() -> ArchiveSnapshot {
         let names = archive.listedFileNames() ?? []
+        let format = MeetingRecorder.idFormat()
+        var hasRecordings = false
         let dated = names.compactMap { name -> (name: String, date: Date, number: Int)? in
-            guard name.hasSuffix(".wav"), !name.hasSuffix(".partial.wav"),
-                let start = MeetingRecorder.start(ofID: String(name.dropLast(".wav".count)))
+            guard name.hasSuffix(".wav") else { return nil }
+            hasRecordings = true
+            guard !name.hasSuffix(".partial.wav"),
+                let start = MeetingRecorder.start(ofID: String(name.dropLast(".wav".count)), using: format)
             else { return nil }
             return (name, start.date, start.number)
         }
-        return dated.sorted { ($0.date, $0.number) > ($1.date, $1.number) }.prefix(limit).map {
+        let recent = dated.sorted { ($0.date, $0.number) > ($1.date, $1.number) }.prefix(10).map {
             Recording(url: archive.directory.appendingPathComponent($0.name), startedAt: $0.date)
         }
+        return ArchiveSnapshot(hasRecordings: hasRecordings, recent: recent)
     }
 
     /// Asks, then records. The question is put from the caller's own run-loop turn, as a modal inside a task would hold up

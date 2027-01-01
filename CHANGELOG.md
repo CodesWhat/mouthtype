@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.15.0] - 2026-12-31
+## [0.15.0] - 2027-01-01
 
 ### Added
 
@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Mac, saved spoken phrases are now called phrases (New phrase, Edit phrase, Delete phrase, Reload phrases) and New transform makes an AI one. Transcribe Audio File is now Transcribe File, and clicking the "Automation is off" notice opens the automation guide.
 
 ### Fixed
+
+- If Delete from iCloud fails, turning sync back on no longer replaces a local edit with the old iCloud copy.
+- Clear finished leaves meetings on the list while Mouthtype is making notes.
+- Opening the Meetings menu takes less work with a large archive. Home checks saved recordings for expired text in batches.
 
 - Dropping a changed meeting recording into Transcribe File now asks before replacing speaker names, including ones you’re still typing.
 - Pausing history during a meeting recording, transcription or notes now keeps that result out of saved history even if you resume before it finishes. Mouthtype recovers interrupted recordings without automatically saving their transcripts.
