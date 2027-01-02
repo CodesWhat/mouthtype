@@ -54,7 +54,7 @@ Each meeting's transcript and notes are in `~/Library/Application Support/Moutht
 
 A meeting stays on your Mac until you delete it. The audio age and size limits don't apply to meetings.
 
-To delete one, open it from **Meetings**, or choose its recording in Transcribe File, and click **Delete meeting…**. That removes the recording, transcript and notes, and you can't undo it. **Remove** and **Clear finished** only take it off the list. **Clear history…** removes every meeting along with your history and takes them off that list. It removes every recording in the meetings folder and their text files, and leaves other files in the text folder alone. If you delete a recording in Finder, its text file stays until you clear history.
+To delete one, open it from **Meetings**, or choose its recording in Transcribe File, and click **Delete meeting…**. That removes the recording, transcript and notes, and you can't undo it. **Remove** and **Clear finished** only take it off the list. **Clear finished** skips meetings while Mouthtype is making notes. **Clear history…** removes every meeting along with your history and takes them off that list. It removes every recording in the meetings folder and their text files, and leaves other files in the text folder alone. If you delete a recording in Finder, its text file stays until you clear history.
 
 ## Permissions
 

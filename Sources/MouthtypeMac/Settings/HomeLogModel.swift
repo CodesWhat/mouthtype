@@ -114,7 +114,11 @@ struct HomeTake: Identifiable, Equatable {
     private var moreRows = false
 
     @ObservationIgnored var store: TranscriptStore? {
-        didSet { if store !== oldValue, isActive { observe() } }
+        didSet {
+            guard store !== oldValue else { return }
+            cancelSavedTextCheck()
+            if isActive { observe() }
+        }
     }
     @ObservationIgnored var saved: @MainActor () async throws -> [RecoverableDictation]
     /// Starts watching what the saved-recordings scan lists, calling back when it changes without a take's text changing (a take
@@ -177,6 +181,7 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var clockObservers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var observation: TakesObservation?
     @ObservationIgnored private var savedTask: Task<Void, Never>?
+    @ObservationIgnored private var savedTextCheck: Task<Void, Never>?
     @ObservationIgnored private var savedObservation: TakesObservation?
     @ObservationIgnored private var purgeObserver: NSObjectProtocol?
     /// What the last scan was triggered for: each take's id and audio path. A change to the rows that doesn't touch these
@@ -211,6 +216,9 @@ struct HomeTake: Identifiable, Equatable {
     /// The same read with a search or a date range.
     @ObservationIgnored var fetchMatches: @Sendable (TranscriptStore, Int, String, HistoryDays?) throws -> HistoryMatches = {
         store, limit, query, days in try store.historyMatches(limit: limit, query: query, days: days, includingAudioOnly: true)
+    }
+    @ObservationIgnored var fetchSavedTextIDs: @Sendable (TranscriptStore, [String]) throws -> Set<String> = { store, ids in
+        try store.dictationIDsWithRawText(among: ids)
     }
     /// The off-main delete behind `delete`. Replaceable so a test can hold it.
     @ObservationIgnored var deleteTake: @Sendable (TranscriptStore, String, AudioArchive?) throws -> Void = { store, id, archive in
@@ -295,6 +303,7 @@ struct HomeTake: Identifiable, Equatable {
         observation = nil
         stopSavedObservation()
         dropSavedScan()
+        cancelSavedTextCheck()
         choosingDates = false
         searchRepairAttempted = false
         reloadTask?.cancel()
@@ -494,15 +503,31 @@ struct HomeTake: Identifiable, Equatable {
         clockObservers = []
     }
 
-    /// The rows behind saved recordings changed: a scan already running read them before, so its result is dropped, and
-    /// text that has expired goes at once.
+    /// An audio scan in flight may still hold old text. Drop its result and check text without waiting for the scan.
     private func forgetExpiredText() {
         savedGeneration += 1
-        guard let store else { return }
-        for index in recordings.indices where recordings[index].rawText != nil {
-            if (try? store.take(id: recordings[index].id))?.rawText == nil { recordings[index].rawText = nil }
+        cancelSavedTextCheck()
+        let ids = recordings.compactMap { $0.rawText == nil ? nil : $0.id }
+        guard let store, !ids.isEmpty else { return }
+        let fetch = fetchSavedTextIDs
+        savedTextCheck = Task { @MainActor [weak self] in
+            let remaining = await OffPool.run {
+                OffPool.isCancelled ? Set<String>() : ((try? fetch(store, ids)) ?? [])
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.savedTextCheck = nil
+            let expired = Set(ids).subtracting(remaining)
+            guard !expired.isEmpty else { return }
+            for index in self.recordings.indices where expired.contains(self.recordings[index].id) {
+                self.recordings[index].rawText = nil
+            }
+            self.rebuild()
         }
-        rebuild()
+    }
+
+    private func cancelSavedTextCheck() {
+        savedTextCheck?.cancel()
+        savedTextCheck = nil
     }
 
     /// One scan at a time. A trigger that arrives while one runs queues a single follow-up instead of starting another.
@@ -544,6 +569,9 @@ struct HomeTake: Identifiable, Equatable {
     private func refreshSaved() async {
         savedGeneration += 1
         let generation = savedGeneration
+        // Finish checking the current cache before a fresh audio snapshot can replace it.
+        while let check = savedTextCheck { await check.value }
+        guard generation == savedGeneration, !Task.isCancelled else { return }
         let rows = records
         do {
             // A search only shows the rows it matched, and their kept audio comes from those rows.

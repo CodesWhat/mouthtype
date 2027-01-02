@@ -241,7 +241,7 @@ private struct MenuPicture: View {
             return MeetingController.Recording(url: URL(fileURLWithPath: "/not-opened/Meeting \($0).wav"), startedAt: start.date)
         }
         let section = MeetingMenuSection(
-            phase: { .idle }, hasRecordings: { true }, start: {}, stop: {}, show: {}, meetings: { recordings })
+            phase: { .idle }, archiveSnapshot: { .init(hasRecordings: true, recent: recordings) }, start: {}, stop: {}, show: {})
         section.refresh()
         let submenu = try #require(section.items[1].submenu)
         #expect(submenu.items.count == 5 && section.items[1].title == "Meetings")
@@ -292,7 +292,9 @@ private struct MenuPicture: View {
         let daily = DailyMenu()
         daily.add(section: FileTranscriptionMenuSection {})
         daily.add(
-            section: MeetingMenuSection(phase: { .recording }, hasRecordings: { true }, start: {}, stop: {}, show: {}), startsGroup: false)
+            section: MeetingMenuSection(
+                phase: { .recording }, archiveSnapshot: { .init(hasRecordings: true, recent: []) }, start: {}, stop: {}, show: {}),
+            startsGroup: false)
         daily.refresh()
         let rows = daily.menu.items.map { (title: $0.title, enabled: $0.isEnabled, separator: $0.isSeparatorItem) }
         #expect(rows.map(\.title).starts(with: ["Transcribe File\u{2026}", "Stop Meeting Recording", "Meetings"]))

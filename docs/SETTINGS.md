@@ -269,6 +269,8 @@ If a Mac signs in to another iCloud account, it stops syncing and says so. Turn 
 
 **Delete from iCloud…** asks first, then removes Mouthtype's data from iCloud and turns sync off on this Mac. Your other Macs turn it off when they next check and find the data gone. Nothing in the libraries or settings on any Mac is deleted. To start again, turn sync back on. A Mac that had sync off during the delete turns it off again the first time you turn it on. Turn it on once more.
 
+If the deletion fails, sync stays off. Mouthtype keeps track of what it last synced so that turning sync back on can pick up edits you made on this Mac.
+
 #### Macs on an older version
 
 A Mac on an older Mouthtype that has sync leaves alone the kinds of item and settings it doesn't know. If the data in iCloud is in a format it can't read, it stops syncing and asks you to update. A version without sync doesn't take part.

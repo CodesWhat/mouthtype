@@ -169,7 +169,7 @@ final class FileTranscriptionQueue {
     private var hasWaiting: Bool { items.contains { $0.model.state == .idle } }
     var canPause: Bool { !isPaused && isBusy && hasWaiting }
     var canResume: Bool { isPaused && hasWaiting }
-    var canClearFinished: Bool { items.contains(where: Self.isDone) }
+    var canClearFinished: Bool { items.contains(where: Self.isClearable) }
     /// The files whose transcript hasn't been copied or saved.
     var unsavedCount: Int { items.count { $0.model.isUnsaved } }
     var waitingCount: Int { items.count { $0.model.state == .idle } }
@@ -183,7 +183,7 @@ final class FileTranscriptionQueue {
             makingNotes: items.contains { $0.model.isMakingNotes })
     }
     var finishedFiles: FinishedFiles {
-        let done = items.filter(Self.isDone)
+        let done = items.filter(Self.isClearable)
         return FinishedFiles(
             revisions: Dictionary(uniqueKeysWithValues: done.map { ($0.id, $0.model.revision) }),
             unsavedCount: done.count { $0.model.isUnsaved })
@@ -375,15 +375,13 @@ final class FileTranscriptionQueue {
         forgetRemoved()
     }
 
-    /// Takes the files with a transcript, or with no speech, off the list.
+    /// Takes finished files off the list while keeping files still making notes.
     func clearFinished() { clear(finishedFiles) }
 
-    /// Takes off the files that were finished then and haven't completed another run since.
+    /// Takes off the files counted earlier that are still clearable and haven't changed.
     func clear(_ finished: FinishedFiles) {
         items.removeAll {
-            let goes = Self.isDone($0) && finished.revisions[$0.id] == $0.model.revision
-            if goes { $0.model.cancelNotes() }
-            return goes
+            Self.isClearable($0) && finished.revisions[$0.id] == $0.model.revision
         }
         forgetRemoved()
     }
@@ -561,6 +559,8 @@ final class FileTranscriptionQueue {
     }
 
     private static func isDone(_ item: Item) -> Bool { item.model.state == .finished || item.model.state == .empty }
+
+    private static func isClearable(_ item: Item) -> Bool { isDone(item) && !item.model.isMakingNotes }
 
     private func item(_ id: Item.ID?) -> Item? { items.first { $0.id == id } }
 
