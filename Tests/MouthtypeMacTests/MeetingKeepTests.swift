@@ -341,6 +341,44 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
     }
 
     @Test(arguments: [false, true])
+    func clearFinishedKeepsAMeetingMakingNotes(startAfterQuestion: Bool) async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (original, originalStore) = meetings.app()
+        _ = try await meetings.open(original, originalStore)
+
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let meeting = try #require(queue.shown?.id)
+        try #require(!model.isUnsaved && meetings.runs == 1)
+        queue.add([URL(fileURLWithPath: "/not-opened/other.wav")])
+        await pollUntil { queue.items.last?.model.isUnsaved == true && !queue.isBusy }
+
+        let reply = DownloadGate()
+        meetings.notes.reply = { _ in
+            await reply.wait()
+            return FakeNotesModel.notes("Done.")
+        }
+        if !startAfterQuestion { queue.makeNotes(meeting) }
+        var confirm: (@MainActor (Bool) -> Void)?
+        #expect(queue.canClearFinished)
+        FileTranscriptionPanels.clearFinished(queue: queue) { count, answer in
+            #expect(count == 1)
+            confirm = answer
+        }
+        if startAfterQuestion { queue.makeNotes(meeting) }
+        #expect(model.isMakingNotes)
+        confirm?(true)
+        #expect(queue.items.map(\.id) == [meeting] && model.isMakingNotes && !queue.canClearFinished)
+
+        await reply.release()
+        await pollUntil { !model.isMakingNotes }
+        await meetings.settle(store)
+        #expect(model.notes?.summary == "Done." && queue.canClearFinished)
+        #expect(await store.load(id: Meetings.name)?.notes?.summary == "Done.")
+    }
+
+    @Test(arguments: [false, true])
     func aDamagedOrNewerFileIsIgnoredAndNeverWrittenOver(isNewer: Bool) async throws {
         let meetings = Meetings()
         try meetings.record()
@@ -414,8 +452,10 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
             source: FakeMeetingSource(), screen: ScreenInterruptionObserver(state: FakeScreenState()), archive: meetings.archive)
         let meeting = MeetingController(recorder: recorder, screen: ScreenInterruptionObserver(state: FakeScreenState()), archive: meetings.archive)
 
-        let newest = meeting.newestRecordings()
+        let snapshot = meeting.archiveSnapshot()
+        let newest = snapshot.recent
 
+        #expect(snapshot.hasRecordings)
         #expect(newest.map { $0.url.deletingPathExtension().lastPathComponent } == Array(names.reversed().prefix(10)))
         #expect(newest.map(\.startedAt) == newest.map(\.startedAt).sorted(by: >))
 
@@ -425,16 +465,43 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         section.refresh()
         let submenu = try #require(section.items[1].submenu)
         #expect(submenu.items.count == 12 && submenu.items[10].isSeparatorItem && submenu.items[11].title == "Show Meeting Recordings")
-        #expect(submenu.items.prefix(10).map(\.title) == newest.map { MeetingMenuSection.title(for: $0.startedAt) })
+        let format = MeetingMenuSection.titleFormat()
+        #expect(submenu.items.prefix(10).map(\.title) == newest.map { format.string(from: $0.startedAt) })
         submenu.performActionForItem(at: 0)
         #expect(opened == [newest[0].url])
+    }
+
+    @Test(arguments: ["Meeting 2026-12-29 at 11.05.23.partial.wav", "Renamed.wav"])
+    func aRecordingWithoutARecentRowStillOpensTheArchive(_ name: String) throws {
+        let meetings = Meetings()
+        let directory = meetings.archive.directory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(name)
+        try Data().write(to: file)
+        let screen = ScreenInterruptionObserver(state: FakeScreenState())
+        let recorder = MeetingRecorder(source: FakeMeetingSource(), screen: screen, archive: meetings.archive)
+        let meeting = MeetingController(recorder: recorder, screen: screen, archive: meetings.archive)
+        var opened: [URL] = []
+        meeting.openFolder = { opened.append($0) }
+
+        let section = MeetingMenuSection(meeting: meeting)
+        let item = section.items[1]
+        let submenu = try #require(item.submenu)
+        #expect(!item.isHidden)
+        #expect(submenu.items.map(\.title) == ["Show Meeting Recordings"])
+        submenu.performActionForItem(at: 0)
+        #expect(opened == [directory])
+
+        try FileManager.default.removeItem(at: file)
+        section.refresh()
+        #expect(item.isHidden)
     }
 
     @Test func aMenuTitleIsTheDateAndTimeAsTheUserWritesThem() throws {
         let zone = try #require(TimeZone(identifier: "America/New_York"))
         let date = try #require(MeetingRecorder.start(ofID: Meetings.name, timeZone: zone)?.date)
-        let american = MeetingMenuSection.title(for: date, locale: Locale(identifier: "en_US"), timeZone: zone)
-        let german = MeetingMenuSection.title(for: date, locale: Locale(identifier: "de_DE"), timeZone: zone)
+        let american = MeetingMenuSection.titleFormat(locale: Locale(identifier: "en_US"), timeZone: zone).string(from: date)
+        let german = MeetingMenuSection.titleFormat(locale: Locale(identifier: "de_DE"), timeZone: zone).string(from: date)
         #expect(american.contains("Dec 29, 2026") && american.contains("11:05"))
         #expect(german.contains("29.12.2026") && german.contains("11:05"))
         #expect(MeetingRecorder.start(ofID: "Meeting 2026-12-29 at 11.05.23 2")?.number == 2)

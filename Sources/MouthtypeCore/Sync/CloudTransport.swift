@@ -86,13 +86,15 @@ public actor CloudTransport: SyncTransport {
     }
 
     /// For "Delete from iCloud". It won't delete from an account other than the one this Mac syncs with, or while it can't tell
-    /// which that is. Turn off and reset every runner sharing this transport first, since a plan made before could otherwise be
-    /// sent to what comes after.
-    public func deleteAll() async throws {
+    /// which that is. Stop every runner first. Clear its memory after iCloud confirms the zone is gone and before this
+    /// transport forgets the old zone's identity.
+    public func deleteAll(resetMemory: @Sendable () async throws -> Void = {}) async throws {
         try await alone { () async throws -> Void in
             let signedIn = try await store.account()
             if let state = try loadState(), state.account != Self.hash(signedIn) { throw CloudError.accountChanged }
             do { try await deleteZone(of: signedIn) } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {}
+            cache = nil
+            try await resetMemory()
             try removeState()
         }
     }

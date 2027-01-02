@@ -114,15 +114,19 @@ final class MeetingRecorder {
 
     /// When the recording named `id` started and its number among those of that second. Nil for a name it didn't give.
     static func start(ofID id: String, timeZone: TimeZone = .current) -> (date: Date, number: Int)? {
+        start(ofID: id, using: idFormat(timeZone))
+    }
+
+    static func start(ofID id: String, using format: DateFormatter) -> (date: Date, number: Int)? {
         let length = "Meeting 2026-12-29 at 11.05.23".count
         let rest = id.dropFirst(length)
         guard let number = rest.isEmpty ? 1 : rest.first == " " ? Int(rest.dropFirst()) : nil,
-            let date = idFormat(timeZone).date(from: String(id.prefix(length)))
+            let date = format.date(from: String(id.prefix(length)))
         else { return nil }
         return (date, number)
     }
 
-    private static func idFormat(_ timeZone: TimeZone) -> DateFormatter {
+    static func idFormat(_ timeZone: TimeZone = .current) -> DateFormatter {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = timeZone

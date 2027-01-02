@@ -525,13 +525,13 @@ private struct HeldReads: SyncArea {
         let reads = await server.count(.changes)
         try await a.pass()
         #expect(await server.count(.changes) == reads, "no look before the wait is over")
-        a.sleeper.fire(.seconds(60))
+        try await until("for the first deletion retry to register") { a.sleeper.fire(.seconds(60)) }
         try await until { a.isSynced }
         try await a.idle()
         await server.fail(.changes, .error(.deletedElsewhere))
         try await a.pass()
         #expect(a.isFailed && SyncPreference.isOn(a.defaults), "not in a row")
-        a.sleeper.fire(.seconds(60))
+        try await until("for the next deletion retry to register") { a.sleeper.fire(.seconds(60)) }
         try await until { a.isSynced }
 
         // Twice: really deleted.
@@ -543,7 +543,7 @@ private struct HeldReads: SyncArea {
         // B's memory and state were kept by turning off.
         try await b.pass()
         #expect(b.isFailed && b.hasMemory)
-        b.sleeper.fire(.seconds(60))
+        try await until("for the other Mac's deletion retry to register") { b.sleeper.fire(.seconds(60)) }
         let message = try #require(CloudError.deletedElsewhere.errorDescription)
         try await until { b.owner.status == .stopped(message) && !b.exists("sync-cloud.json") }
         #expect(!SyncPreference.isOn(b.defaults))
@@ -648,20 +648,38 @@ private struct HeldReads: SyncArea {
         #expect(await !server.hasZone())
     }
 
-    @Test func aDeleteThatFailsLeavesNoMemoryWithoutItsState() async throws {
+    @Test func aDeleteThatFailsKeepsEditsMadeWhileSyncWasOff() async throws {
+        let a = mac(), b = mac()
+        try a.word("mouth type", "Mouthtype")
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        await a.owner.turnOff()
+        try a.word("mouth type", "Edited while off")
+        let files = a.contents()
+        let reads = a.modelsBuilt
+        await server.fail(.deleteZone, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await a.owner.deleteFromCloud() }
+        #expect(a.owner.status == .off && !SyncPreference.isOn(a.defaults))
+        #expect(a.contents() == files && a.modelsBuilt == reads)
+        try await a.turnOnAndSync()
+        try await b.pass()
+        #expect(a.isSynced && b.isSynced)
+        #expect(a.wordList == ["mouth type": "Edited while off"] && b.wordList == a.wordList)
+    }
+
+    @Test func aDeleteWithALostReplyKeepsMemoryUntilItConfirmsTheZoneIsGone() async throws {
         let mac = mac()
         try mac.word("mouth type", "Mouthtype")
         try await mac.turnOnAndSync()
         await mac.owner.turnOff()
-        let reads = mac.modelsBuilt
-        await server.fail(.deleteZone, .error(.offline))
+        let files = mac.contents()
+        await server.fail(.deleteZone, .lostReply)
         await #expect(throws: CloudError.offline) { try await mac.owner.deleteFromCloud() }
-        #expect(mac.owner.status == .off && !SyncPreference.isOn(mac.defaults))
-        #expect(!mac.hasMemory && mac.exists("sync-cloud.json"))
-        #expect(mac.modelsBuilt == reads)
-        try await mac.owner.deleteFromCloud()
         #expect(await !server.hasZone())
-        #expect(!mac.exists("sync-cloud.json"))
+        #expect(mac.contents() == files)
+        try await mac.owner.deleteFromCloud()
+        #expect(!mac.hasMemory && !mac.owner.hasCloudData)
+        #expect(mac.wordList == ["mouth type": "Mouthtype"])
     }
 
     @Test func anOpenDraftHoldsChangesAndSurvivesThem() async throws {
