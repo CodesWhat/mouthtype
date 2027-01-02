@@ -1,5 +1,7 @@
 # Known limits for 0.15.0
 
+These limits apply to Mouthtype 0.15.0.
+
 > [!NOTE]
 > For help with an issue you can reproduce, see [troubleshooting](TROUBLESHOOTING.md).
 
