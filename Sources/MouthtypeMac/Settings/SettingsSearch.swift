@@ -5,33 +5,33 @@ import SwiftUI
 enum SettingID: Hashable {
     case shortcut, recordingBehavior, language, autoDetect, matchKeyboard, mouseButton, sounds, liveWords, quietAudio
     case microphone, inputs, bluetoothReady, microphoneTest, microphonePriority, priorityFallback
-    case launchAtLogin, showInDock, autoUpdates, updates, achievements
+    case launchAtLogin, showInDock, iCloudSync, syncStatus, deleteFromCloud, autoUpdates, updates, achievements
     case microphonePermission, accessibilityPermission, speechModel, cleanupModel, shortcutListener, howDictationWorks, globeKey
     case savedSpellings, phraseReplacements, speed, setup, status
     case pauseHistory, keepText, keepAudio, audioSize, importHistory, importedHistory, clearHistory
     case boostWords, learnCorrections, editorNames, screenNames
-    case fillers, spokenCommands, slashCommands, spokenEmoji, numbers, lowercaseStarts, finalStop
+    case fillers, spokenCommands, slashCommands, spokenEmoji, numbers
     case splitPastes
     case terminal(String)
     case sendShortcut, sendApps, spokenSend, spokenPhrases, typedApps, formattedApps
     case dictionaryFile, remapFn, runScript, includeText, exportSettings, importSettings
-    case advancedOptions, easyReader
+    case easyReader
 
     /// Page order, which is also the order search results come in.
     static var all: [SettingID] {
         let head: [SettingID] = [
             .shortcut, .recordingBehavior, .language, .autoDetect, .matchKeyboard, .mouseButton, .sounds, .liveWords, .quietAudio,
             .microphone, .inputs, .bluetoothReady, .microphoneTest, .microphonePriority, .priorityFallback,
-            .launchAtLogin, .showInDock, .autoUpdates, .updates, .achievements,
+            .launchAtLogin, .showInDock, .iCloudSync, .syncStatus, .deleteFromCloud, .autoUpdates, .updates, .achievements,
             .microphonePermission, .accessibilityPermission, .speechModel, .cleanupModel, .shortcutListener, .howDictationWorks,
             .globeKey, .savedSpellings, .phraseReplacements, .speed, .setup, .status,
             .pauseHistory, .keepText, .keepAudio, .audioSize, .importHistory, .importedHistory, .clearHistory,
             .boostWords, .learnCorrections, .editorNames, .screenNames,
-            .fillers, .spokenCommands, .slashCommands, .spokenEmoji, .numbers, .lowercaseStarts, .finalStop, .splitPastes,
+            .fillers, .spokenCommands, .slashCommands, .spokenEmoji, .numbers, .splitPastes,
         ]
         let tail: [SettingID] = [
             .sendShortcut, .sendApps, .spokenSend, .spokenPhrases, .typedApps, .formattedApps,
-            .dictionaryFile, .remapFn, .runScript, .includeText, .exportSettings, .importSettings, .advancedOptions, .easyReader,
+            .dictionaryFile, .remapFn, .runScript, .includeText, .exportSettings, .importSettings, .easyReader,
         ]
         return head + PasteSettings.supportedTerminals.map { .terminal($0.bundleID) } + tail
     }
@@ -49,6 +49,8 @@ struct SettingEntry: Identifiable {
     var keywords = ""
     /// The row to show for this setting. Differs from `id` while the setting is hidden behind the one that turns it on.
     var anchor: SettingID
+    /// The detail reports a failure the app calls serious, so the row draws it as an error.
+    var failed = false
 
     var place: String {
         guard let page else { return "Bottom of this panel" }
@@ -58,12 +60,12 @@ struct SettingEntry: Identifiable {
 
 /// The notes under the sections and lists. The page draws each one and search reads it, so they can't drift apart.
 enum SettingsFootnote {
-    static let priority = "A device change during recording still cancels that take."
+    static let priority = "If the microphone changes during a take, recording stops there. Mouthtype keeps what it recorded and asks whether to insert it."
     static let tone = "Cleanup is Off, so these options don\u{2019}t apply yet."
     static let sendAfterInsert =
-        "Mouthtype checks that the text landed before sending. In terminals, it waits for the app to read the clipboard. It never sends in password fields."
+        "Mouthtype sends only after it sees your text in the field or, in terminals, after the app takes the paste. If it can't tell, or you type or switch fields first, it doesn't send. It never sends in password fields."
     static let typed =
-        "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't confirm typed text landed, so Send after inserting doesn't follow it."
+        "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't check typed text, so Send after inserting is skipped in these apps."
     static let formatted =
         "Markdown like bold, links and lists pastes as formatted text in these apps. Terminals and split pastes stay plain. Type instead of paste wins if an app is on both lists."
     static let hook = "Runs your script when a recording starts, stops and finishes. Mouthtype doesn\u{2019}t wait for it."
@@ -86,7 +88,7 @@ struct SettingsCatalog {
         }
     }
 
-    /// Entries holding every word of `query`, those whose name holds them all first.
+    /// Entries holding every word of `query`: those whose name holds them all first, then those whose name holds some.
     func search(_ query: String) -> [SettingEntry] {
         func fold(_ text: String) -> String {
             text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
@@ -95,6 +97,7 @@ struct SettingsCatalog {
         let words = fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         var named: [SettingEntry] = []
+        var partlyNamed: [SettingEntry] = []
         var described: [SettingEntry] = []
         for entry in entries {
             let title = fold(entry.title)
@@ -103,21 +106,25 @@ struct SettingsCatalog {
                 continue
             }
             let all = fold([entry.title, entry.detail, entry.section, entry.page?.title ?? "", entry.keywords].joined(separator: " "))
-            if words.allSatisfy(all.contains) { described.append(entry) }
+            guard words.allSatisfy(all.contains) else { continue }
+            if words.contains(where: title.contains) { partlyNamed.append(entry) } else { described.append(entry) }
         }
-        return named + described
+        return named + partlyNamed + described
     }
 
     @MainActor private static func entry(_ id: SettingID, model: SettingsModel, actions: SettingsActions) -> SettingEntry? {
         func make(
             _ page: SettingsModalPage?, _ section: String, _ title: String, _ detail: String = "", keywords: String = "",
-            anchor: SettingID? = nil
+            anchor: SettingID? = nil, failed: Bool = false
         ) -> SettingEntry {
-            SettingEntry(id: id, page: page, section: section, title: title, detail: detail, keywords: keywords, anchor: anchor ?? id)
+            SettingEntry(
+                id: id, page: page, section: section, title: title, detail: detail, keywords: keywords, anchor: anchor ?? id,
+                failed: failed)
         }
         let diagnostics = actions.diagnostics
         let tone = "Tone details"
         let needsBoost = "Requires Boost saved words."
+        let priorityListActive = model.microphone.choice == .priorityList && model.microphone.priority != nil
         switch id {
         case .shortcut:
             return make(
@@ -146,7 +153,7 @@ struct SettingsCatalog {
         case .quietAudio:
             return make(.general, "While recording", "Quiet other audio", "Lower or mute other sound while recording, on supported devices.")
         case .microphone:
-            return make(.microphone, "", "Microphone", model.microphone.status, keywords: "input")
+            return make(.microphone, "", "Microphone", model.microphone.status, keywords: "input", failed: model.microphone.statusFailed)
         case .inputs:
             return make(.microphone, "", "Inputs", "\(model.microphone.inputs.count) connected", keywords: "Refresh inputs microphone")
         case .bluetoothReady:
@@ -162,18 +169,31 @@ struct SettingsCatalog {
         case .microphonePriority:
             return make(
                 .microphone, "", "Microphone priority list", "Rank your inputs. The first one that\u{2019}s connected wins the take.",
-                keywords: "Add microphone " + SettingsFootnote.priority)
+                keywords: "Add microphone " + SettingsFootnote.priority, anchor: priorityListActive ? nil : .microphone)
         case .priorityFallback:
-            let listed = model.microphone.choice == .priorityList && model.microphone.priority != nil
             return make(
                 .microphone, "", "Use System Default if no listed microphone is available", keywords: "priority fallback",
-                anchor: listed ? nil : .microphonePriority)
+                anchor: priorityListActive ? nil : .microphone)
         case .launchAtLogin:
             return make(
                 .mac, "Startup", "Launch at login",
                 model.loginState == .mixed ? "Waiting for approval in System Settings." : "Keep Mouthtype ready in your menu bar.")
         case .showInDock:
             return make(.mac, "Startup", "Show in Dock", "The menu bar icon stays in every mode.", keywords: "Dock icon")
+        case .iCloudSync:
+            guard actions.sync != nil else { return nil }
+            return make(.mac, "iCloud sync", "Sync with iCloud", SyncSettings.detail)
+        case .syncStatus:
+            guard let sync = actions.sync else { return nil }
+            return make(
+                .mac, "iCloud sync", "Sync status", sync.statusText(at: Date()), keywords: "Sync now last synced",
+                anchor: sync.owner.isOn ? nil : .iCloudSync, failed: sync.isFailing)
+        case .deleteFromCloud:
+            guard let sync = actions.sync else { return nil }
+            return make(
+                .mac, "iCloud sync", "Delete from iCloud",
+                "Removes Mouthtype\u{2019}s data from iCloud and turns sync off on all your Macs.",
+                anchor: sync.showsDelete ? nil : .iCloudSync)
         case .autoUpdates:
             guard actions.updater != nil else { return nil }
             return make(.mac, "Updates", "Check for updates automatically", "Tells you when one is ready.", keywords: "background")
@@ -181,20 +201,26 @@ struct SettingsCatalog {
             guard let updater = actions.updater else { return nil }
             return make(.mac, "Updates", "Updates", updater.statusText, keywords: "Check for Updates Review Update version")
         case .achievements:
-            return make(.mac, "Trophies", "Achievements", "Trophies on the Stats page, worked out on this Mac. Off hides them and stops the work.")
+            return make(
+                .mac, "Trophies", "Show trophies", "On the Stats page, worked out on this Mac. Off hides them and stops the work.",
+                keywords: "achievements")
         case .microphonePermission:
             guard let diagnostics else { return nil }
             return make(
                 .health, "Permissions", "Microphone", MicrophoneAccess.statusText(for: diagnostics.microphoneStatus),
-                keywords: "permission Microphone Settings")
+                keywords: "permission Microphone Settings",
+                // Not asked yet is no failure.
+                failed: diagnostics.isSerious(.microphone) && diagnostics.microphoneStatus != .notDetermined)
         case .accessibilityPermission:
             guard let diagnostics else { return nil }
             return make(
                 .health, "Permissions", "Accessibility", AccessibilityAccess.statusText(granted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly),
-                keywords: "permission Accessibility Settings")
+                keywords: "permission Accessibility Settings", failed: diagnostics.isSerious(.accessibility))
         case .speechModel:
             guard let diagnostics else { return nil }
-            return make(.health, "Local models", "Speech recognition", diagnostics.engineStatus, keywords: "model")
+            return make(
+                .health, "Local models", "Speech recognition", diagnostics.engineStatus, keywords: "model",
+                failed: diagnostics.isSerious(.speech))
         case .cleanupModel:
             guard diagnostics != nil, let cleaner = actions.cleaner else { return nil }
             var text = cleanupStatus(cleaner)
@@ -202,7 +228,9 @@ struct SettingsCatalog {
             return make(.health, "Local models", "Cleanup", text, keywords: "model download")
         case .shortcutListener:
             guard let diagnostics else { return nil }
-            return make(.health, "Dictation input", "Shortcut listener", diagnostics.inputDescription, keywords: "Change shortcut")
+            return make(
+                .health, "Dictation input", "Shortcut listener", diagnostics.inputDescription, keywords: "Change shortcut",
+                failed: diagnostics.isSerious(.input))
         case .howDictationWorks:
             guard diagnostics != nil else { return nil }
             return make(.health, "Dictation input", "How dictation works", model.recordingInstructions)
@@ -212,7 +240,7 @@ struct SettingsCatalog {
             }
             return make(
                 .health, "Dictation input", "Globe key",
-                (globe.menuText.map { $0 + "." } ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced options, hides the emoji picker instead.",
+                (globe.menuText.map { $0 + "." } ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced, hides the emoji picker instead.",
                 keywords: "Keyboard Settings Fn emoji")
         case .savedSpellings:
             guard let error = diagnostics?.dictionaryError else { return nil }
@@ -241,10 +269,13 @@ struct SettingsCatalog {
                 "Older takes lose their text, search entry and word timings. Their recordings follow the audio limit below.",
                 keywords: "retention " + AudioRetentionSection.footnote)
         case .keepAudio:
-            return make(.advanced, "History and storage", "Keep finished audio for", "Recovery audio is kept 30 days first.", keywords: "retention recordings " + AudioRetentionSection.footnote)
+            return make(
+                .advanced, "History and storage", AudioRetentionSection.ageTitle,
+                "Failed or unfinished takes are kept for 30 days first, so you can recover them.",
+                keywords: "retention recordings " + AudioRetentionSection.footnote)
         case .audioSize:
             return make(
-                .advanced, "History and storage", "Completed audio size limit", "Oldest recordings are removed first.",
+                .advanced, "History and storage", AudioRetentionSection.sizeTitle, "Oldest recordings are removed first.",
                 keywords: "storage GB " + AudioRetentionSection.footnote)
         case .importHistory:
             return make(.advanced, "History and storage", "Import history", "Bring in past takes from another app. Audio isn\u{2019}t imported.")
@@ -285,8 +316,6 @@ struct SettingsCatalog {
         case .spokenEmoji:
             return make(.advanced, tone, "Say an emoji by name", "English only. \u{201C}thumbs up emoji\u{201D} types \u{1F44D}.")
         case .numbers: return make(.advanced, tone, "Format numbers")
-        case .lowercaseStarts: return make(.advanced, tone, "Lowercase sentence starts", "Shows as a Custom tone on the Style page.")
-        case .finalStop: return make(.advanced, tone, "Drop the final period", "Shows as a Custom tone on the Style page.", keywords: "full stop")
         case .splitPastes:
             return make(
                 .advanced, "Delivery", "Split long pastes in these terminals",
@@ -304,7 +333,8 @@ struct SettingsCatalog {
         case .spokenSend:
             return make(
                 .advanced, "Send by voice", "Say a phrase at the end to send",
-                "Mouthtype removes the phrase and uses the send shortcut once it confirms the paste, or once a terminal reads it. It doesn\u{2019}t send in apps on the Type instead of paste list.")
+                "Mouthtype leaves the phrase out and presses the send shortcut once your text is in the field. If it can\u{2019}t tell the text went in, it doesn\u{2019}t send. It never sends in apps on the Type instead of paste list."
+            )
         case .spokenPhrases:
             return make(
                 .advanced, "Send by voice", "Phrases",
@@ -342,8 +372,6 @@ struct SettingsCatalog {
                 model.transfer.exportMessage ?? "Settings, spellings and phrases. History and audio stay here.", keywords: "backup")
         case .importSettings:
             return make(.advanced, "Files and automation", "Import settings file", "From another Mac or a backup.", keywords: "restore")
-        case .advancedOptions:
-            return make(nil, "", "Advanced options", "Shows the Advanced page.")
         case .easyReader:
             return make(nil, "", "Easy Reader", "Use larger text, stronger contrast and more space in Settings.")
         }

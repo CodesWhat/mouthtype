@@ -44,7 +44,7 @@ struct StyleCleanupTab: View {
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     ChoiceCardTitle(title: level.title, selected: selected)
-                    PageNote(blurb(level)).frame(minHeight: 56, alignment: .topLeading)
+                    PageNote(blurb(level)).frame(minHeight: 76, alignment: .topLeading)
                     Text(sample(level)).font(DesignFont.sans(13.5)).foregroundStyle(DesignPalette.ink).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }

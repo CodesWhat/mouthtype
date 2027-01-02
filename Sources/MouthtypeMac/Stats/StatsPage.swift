@@ -13,59 +13,41 @@ struct StatsHostPage: View {
         TimelineView(.periodic(from: .now, by: 60)) { _ in
             // The model's clock and zone, which are the system's unless a test or the screenshot renders set them.
             let (date, zone) = (model.now(), model.timeZoneProvider())
-            // One typing speed card under whatever is above it, so an open test survives history appearing, being cleared or
-            // failing to read.
-            VStack(alignment: .leading, spacing: 0) {
-                if let page = page(at: date) {
-                    page.overview
-                } else {
-                    VStack(alignment: .leading, spacing: StatsPage.groupGap) {
-                        Text(model.error ?? HomeStats.emptyText)
-                            .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let snapshot = model.snapshot, Self.showsTape(snapshot) {
-                            StatsTapeSection(
-                                takes: snapshot.todayTakes,
-                                nowSeconds: StatsTimeline.secondsIntoDay(of: date, in: zone),
-                                typingWPM: snapshot.report.typingWPM)
-                        }
+            if let snapshot = model.snapshot, snapshot.hasHistory {
+                StatsPage(snapshot: snapshot, now: date, timeZone: zone, achievements: model.achievements)
+            } else {
+                VStack(alignment: .leading, spacing: StatsPage.groupGap) {
+                    Text(model.error ?? HomeStats.emptyText)
+                        .font(DesignFont.sans(15)).foregroundStyle(model.error == nil ? DesignPalette.ink : DesignPalette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let snapshot = model.snapshot, Self.showsTape(snapshot) {
+                        StatsTapeSection(
+                            takes: snapshot.todayTakes,
+                            nowSeconds: StatsTimeline.secondsIntoDay(of: date, in: zone),
+                            typingWPM: snapshot.report.typingWPM)
                     }
-                }
-                TypingCalibrationCard(model: model.calibration)
-                    .padding(.top, page(at: date) == nil ? StatsPage.groupGap : StatsPage.calibrationGap)
-                if let page = page(at: date) {
-                    page.footer
-                } else {
-                    AchievementShelfCard(
-                        model: model.achievements, today: StatsTimeline.localDay(for: Date(), in: .autoupdatingCurrent), isEmptyState: true
-                    )
-                    .padding(.top, StatsPage.groupGap)
+                    if model.achievements.isEnabled, !model.achievements.entries.isEmpty {
+                        AchievementShelfCard(
+                            model: model.achievements, today: StatsTimeline.localDay(for: date, in: zone),
+                            isEmptyState: model.achievements.earnedCount == 0)
+                    }
                 }
             }
         }
     }
-
-    /// The page with numbers, once there is history to show.
-    private func page(at date: Date) -> StatsPage? {
-        guard let snapshot = model.snapshot, snapshot.hasHistory else { return nil }
-        return StatsPage(snapshot: snapshot, now: date, timeZone: model.timeZoneProvider(), achievements: model.achievements, calibration: model.calibration)
-    }
 }
 
 /// The Stats page from one `StatsSnapshot`: the time saved, four totals, today's tape, three columns, high scores and the latest
-/// trophies, the typing speed and the whole shelf. Nothing is shortened: text wraps and the page scrolls.
+/// trophies and the whole shelf. Nothing is shortened: text wraps and the page scrolls.
 struct StatsPage: View {
-    nonisolated static let groupGap: CGFloat = 28
+    nonisolated static let groupGap: CGFloat = 40
     nonisolated static let columnGap: CGFloat = 40
-    nonisolated static let calibrationGap: CGFloat = 64
 
     let snapshot: StatsSnapshot
     var now: Date = Date()
     var timeZone: TimeZone = .autoupdatingCurrent
     /// The trophy model. Nil draws no trophies.
     var achievements: AchievementModel?
-    /// The typing test. Nil draws no typing speed row.
-    var calibration: TypingCalibrationModel?
 
     private var report: StatsReport { snapshot.report }
     private var today: String { StatsTimeline.localDay(for: now, in: timeZone) }
@@ -73,45 +55,32 @@ struct StatsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            overview
-            if let calibration { TypingCalibrationCard(model: calibration).padding(.top, Self.calibrationGap) }
-            footer
-        }
-    }
-
-    /// Everything above the typing speed card.
-    var overview: some View {
-        VStack(alignment: .leading, spacing: 0) {
             StatsHero(report: report).padding(.top, 4)
-            StatsTapeSection(takes: snapshot.todayTakes, nowSeconds: nowSeconds, typingWPM: report.typingWPM)
+            StatsTapeSection(takes: snapshot.todayTakes, nowSeconds: nowSeconds, typingWPM: report.typingWPM).statsSection()
                 .padding(.top, Self.groupGap)
             StatsColumns(minimumColumnWidth: 160) {
-                StatsSpeedColumn(report: report)
-                StatsStreakColumn(daily: snapshot.daily, current: report.currentStreakDays, longest: report.longestStreakDays)
-                StatsDayColumn(hourly: snapshot.hourlyWords)
+                StatsSpeedColumn(report: report).statsSection(fillsHeight: true)
+                StatsStreakColumn(daily: snapshot.daily, current: report.currentStreakDays, longest: report.longestStreakDays).statsSection(fillsHeight: true)
+                StatsDayColumn(hourly: snapshot.hourlyWords).statsSection(fillsHeight: true)
             }
             .padding(.top, Self.groupGap)
             StatsColumns(minimumColumnWidth: 300) {
-                StatsHighScores(records: snapshot.records, today: today)
-                if let achievements { StatsRecentTrophies(model: achievements, today: today) }
+                StatsHighScores(records: snapshot.records, today: today).statsSection(fillsHeight: true)
+                if let achievements, achievements.isEnabled, !achievements.entries.isEmpty {
+                    StatsRecentTrophies(model: achievements, today: today).statsSection(fillsHeight: true)
+                }
             }
             .padding(.top, Self.groupGap)
-        }
-    }
-
-    /// Everything below it.
-    var footer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Worked out on this Mac. Nothing is sent anywhere.")
+            Text("Time saved is an estimate based on typing \(report.typingWPM.formatted(.number)) words per minute. Nothing is sent anywhere.")
                 .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 24)
                 .help("Everything here is worked out on this Mac from your own log. Nothing is shared or sent anywhere, and takes from password fields are never counted.")
-            if let achievements { AchievementShelfCard(model: achievements, today: today).padding(.top, 72) }
+            if let achievements { AchievementShelfCard(model: achievements, today: today).padding(.top, Self.groupGap) }
         }
     }
 }
 
-/// Columns of equal width side by side, stacked when the page is too narrow for all of them.
+/// Columns of equal width side by side, each as tall as the tallest, stacked at their own heights when the page is too narrow for all of them.
 struct StatsColumns: Layout {
     var minimumColumnWidth: CGFloat
     var spacing: CGFloat = StatsPage.columnGap
@@ -138,7 +107,7 @@ struct StatsColumns: Layout {
             for (index, view) in subviews.enumerated() {
                 view.place(
                     at: CGPoint(x: bounds.minX + CGFloat(index) * (each + spacing), y: bounds.minY), anchor: .topLeading,
-                    proposal: ProposedViewSize(width: each, height: nil))
+                    proposal: ProposedViewSize(width: each, height: bounds.height))
             }
         } else {
             var y = bounds.minY
@@ -168,7 +137,7 @@ struct StatsHeading: View {
 }
 
 /// Short bars along a baseline, one per day or hour.
-private struct StatsBars: View {
+struct StatsBars: View {
     let values: [Int]
     /// The bar drawn in the accent.
     let highlight: Int?
@@ -178,7 +147,7 @@ private struct StatsBars: View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(values.indices, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(index == highlight ? DesignPalette.accentMark : DesignPalette.track)
+                    .fill(index == highlight ? DesignPalette.accentMark : DesignPalette.barMuted)
                     .frame(maxWidth: .infinity)
                     // An empty day or hour draws nothing, except the highlighted one, which marks where today is.
                     .frame(height: values[index] == 0 ? 2 : max(3, 56 * CGFloat(values[index]) / CGFloat(top)))
@@ -210,9 +179,10 @@ private struct StatsAxis: View {
 struct StatsHero: View {
     let report: StatsReport
 
-    /// The headline without its full stop, as a heading.
+    /// The estimated time saved as a heading.
     static func lead(minutes: Double) -> String {
-        String(StatsFormat.savedHeadline(minutes: minutes).dropLast())
+        let headline = String(StatsFormat.savedHeadline(minutes: minutes).dropLast())
+        return minutes.rounded() >= 1 ? "About \(headline)" : headline
     }
 
     var body: some View {
@@ -220,7 +190,7 @@ struct StatsHero: View {
             Text(Self.lead(minutes: report.minutesSaved))
                 .font(DesignFont.sans(40, .semibold)).tracking(-0.4).foregroundStyle(DesignPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
-                .help("Time saved is measured against typing at \(Int(report.typingWPM)) words per minute.")
+                .help("Time saved is estimated using a typing speed of \(report.typingWPM.formatted(.number)) words per minute.")
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("stats-lead")
             ViewThatFits(in: .horizontal) {
@@ -299,7 +269,7 @@ struct TapeRange: Equatable {
     }
 
     static func label(_ hour: Int, edge: Bool) -> String {
-        if hour == 12 { return "NOON" }
+        if hour == 12 { return "Noon" }
         if edge { return StatsFormat.hourName(hour) }
         return "\(hour % 12 == 0 ? 12 : hour % 12)"
     }
@@ -417,7 +387,7 @@ struct StatsTapeSection: View {
     static func summaryLine(_ summary: TodaySummary) -> String {
         [
             "\(summary.takes) \(summary.takes == 1 ? "take" : "takes")", StatsFormat.words(summary.words),
-            "\(StatsFormat.talking(ms: summary.speakingMs)) talking", "\(StatsFormat.talking(minutes: summary.minutesAvoided)) of typing avoided",
+            "\(StatsFormat.talking(ms: summary.speakingMs)) talking", "\(StatsFormat.talking(minutes: summary.minutesAvoided)) of typing time avoided (estimate)",
         ].joined(separator: " · ")
     }
 
@@ -634,7 +604,7 @@ struct StatsDayColumn: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(
                             "Words by hour of day over the last \(StatsTimeline.hourWindowDays) days, peaking at \(StatsFormat.hourName(peak))")
-                    StatsAxis(labels: ["12 AM", "NOON", "11 PM"])
+                    StatsAxis(labels: ["12 AM", "Noon", "11 PM"])
                 }
                 .padding(.top, 2)
                 secondary("\(Int((Double(hourly[peak]) / Double(total) * 100).rounded()))% of your words, last \(StatsTimeline.hourWindowDays) days")
@@ -679,5 +649,17 @@ struct StatsHighScores: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(value ?? "none yet")" + (detail.isEmpty ? "" : ", \(detail)"))
+    }
+}
+
+private extension View {
+    /// The light background behind a section. `fillsHeight` stretches it to the height it is offered, for cards in a row.
+    func statsSection(fillsHeight: Bool = false) -> some View {
+        frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(DesignPalette.soft)
+                    .padding(-12)
+            }
     }
 }

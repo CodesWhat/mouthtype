@@ -298,6 +298,26 @@ import Testing
         controller.hide()
     }
 
+    @Test(arguments: PillSkinKind.allCases) func clickingAClickableNoticeRunsItsActionAndPutsThePillDown(kind: PillSkinKind) {
+        let controller = makePillController(skin: kind)
+        var fired: [PillControl] = []
+        var clicks = 0
+        controller.onControl = { fired.append($0) }
+        controller.showClickableMessage(AppDelegate.automationOffNotice, duration: 5) { clicks += 1 }
+        let body = controller.skin.bodyFrame
+        click(controller, at: CGPoint(x: 1, y: 1))
+        #expect(clicks == 0)
+        click(controller, at: CGPoint(x: body.midX, y: body.midY))
+        #expect(clicks == 1)
+        #expect(fired.isEmpty)
+        #expect(controller.state == .hidden)
+        // The next message doesn't keep the click.
+        controller.showMessage(PillMessage("Copied"), duration: 5)
+        click(controller, at: CGPoint(x: controller.skin.bodyFrame.midX, y: controller.skin.bodyFrame.midY))
+        #expect(clicks == 1)
+        controller.hide()
+    }
+
     @Test(arguments: PillSkinKind.allCases) func anOrdinaryMessageHasNoClickTarget(kind: PillSkinKind) {
         let controller = makePillController(skin: kind)
         var fired: [PillControl] = []

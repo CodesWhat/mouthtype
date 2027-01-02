@@ -74,14 +74,20 @@ struct HistoryImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: reading.enlarged ? 18 : 14) {
-            HStack(alignment: .top) {
-                DesignEyebrow(importer.fileName.isEmpty ? "Import history" : "Import history \u{00B7} \(ShownText.line(importer.fileName))")
-                Spacer(minLength: 12)
-                DesignCloseButton(label: isDone ? "Close" : "Close without importing") { importer.cancel() }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top) {
+                    Text(isDone ? "Imported" : "Import from \(importer.source.appName)")
+                        .font(DesignFont.serif(reading.enlarged ? 30 : 24)).foregroundStyle(DesignPalette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 12)
+                    DesignCloseButton(label: isDone ? "Close" : "Close without importing") { importer.cancel() }
+                }
+                if !importer.fileName.isEmpty {
+                    Text(ShownText.line(importer.fileName))
+                        .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
             }
-            Text(isDone ? "Imported." : "Import from \(importer.source.appName).")
-                .font(DesignFont.serif(reading.enlarged ? 30 : 24)).foregroundStyle(DesignPalette.ink)
-                .accessibilityAddTraits(.isHeader)
             // A short sheet takes its own height. A full one scrolls, so the buttons stay inside the window.
             HeightCap(height: reading.enlarged ? 340 : 360) {
                 ScrollView {
@@ -128,13 +134,13 @@ struct HistoryImportView: View {
         let reasons = leftOut(plan)
         if !reasons.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                DesignEyebrow("Left out")
+                Text("Left out").font(DesignFont.sans(reading.detail, .medium)).accessibilityAddTraits(.isHeader)
                 ForEach(reasons, id: \.self) { line($0, color: reading.secondary) }
             }
         }
         if !plan.takes.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                DesignEyebrow("First takes")
+                Text("First takes").font(DesignFont.sans(reading.detail, .medium)).accessibilityAddTraits(.isHeader)
                 ForEach(plan.takes.prefix(Self.shownTakes), id: \.id) { take in row(take) }
             }
         }
@@ -188,7 +194,8 @@ struct HistoryImportView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Text(footnote)
-                .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
+                .font(DesignFont.sans(reading.caption))
+                .foregroundStyle(blockedReason == nil ? reading.secondary : DesignPalette.danger)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if isDone {
@@ -204,12 +211,15 @@ struct HistoryImportView: View {
         }
     }
 
-    private var footnote: String {
+    /// Why Import can't start, when the file otherwise has takes to add.
+    var blockedReason: String? { importer.canImport ? importer.writeBlockReason : nil }
+
+    var footnote: String {
         if isDone { return "" }
         if importer.isCancelling { return "Cancelling\u{2026}" }
         if importer.isImporting { return "Importing\u{2026}" }
-        if importer.canImport, let reason = importer.writeBlockReason { return reason }
-        return "Nothing is written until you import."
+        if let blockedReason { return blockedReason }
+        return importer.canImport ? "Nothing is written until you import." : ""
     }
 
     private func line(_ text: String, color: Color) -> some View {

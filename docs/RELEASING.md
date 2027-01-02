@@ -18,6 +18,8 @@ Update these together:
 - Website build labels and redirects (`/download/file` to the new `.dmg`), and their existing browser checks
 - `docs/RELEASE-READINESS.md` (title and a `Stable X.Y.Z (build N)` entry), `docs/KNOWN-LIMITS.md` and `CHANGELOG.md`
 
+Don't list what wasn't tested in the README, the Read Me or the release notes. The exception is a request for help on something we can't check, like a Linux setup. `docs/KNOWN-LIMITS.md` and `docs/RELEASE-READINESS.md` hold the rest.
+
 `python3 scripts/check-version-strings.py` compares all of these with `packaging/Version.plist`; CI runs it through the release helper tests.
 
 `SECURITY.md` must name the supported prerelease and retire the previous line. Keep publication on hold until the app, source, feed and website all select that exact version/build.
@@ -92,7 +94,7 @@ Verify each of these:
 - `docs/USAGE.md` and `docs/guides/getting-started.md` name the version just published as the latest release. The docs site syncs both at build, so republish it in step 5b after changing them.
 
 > [!NOTE]
-> A unit test, HTTP 200, signed feed or updater-state test does not prove installation over an older live app. Coordinate an actual update-install/relaunch test separately; never use Scott’s running app for an uncoordinated update. Existing alpha.1–3 users must manually install the first updater-enabled build once.
+> A unit test, HTTP 200, signed feed or updater-state test does not prove installation over an older live app. Coordinate an actual update-install/relaunch test separately; never test an update on an app someone is using. Existing alpha.1–3 users must manually install the first updater-enabled build once.
 
 ## Verifying release signatures
 
@@ -108,6 +110,14 @@ gh attestation verify Mouthtype-X.Y.Z-macos-arm64.dmg --repo CodesWhat/mouthtype
 ```
 
 To backfill an older release, dispatch `release-sign.yml` from `main` with its tag. Dispatch only works once the file is on `main`.
+
+## iCloud provisioning profile
+
+CloudKit entitlements are restricted: macOS kills an app that claims them without a matching embedded provisioning profile. Set `MOUTHTYPE_PROVISION_PROFILE` to a Developer ID profile to build with them, including when running `scripts/package-release.py`. Without it the build has no profile and no iCloud entitlements. Keep the file outside the repository.
+
+`scripts/build-app.sh` checks a private copy of the profile with `scripts/icloud-entitlements.py` before compiling: expiry, team `3524374A2S`, app ID `com.codeswhat.mouthtype`, container `iCloud.com.codeswhat.mouthtype`, CloudKit, the environment and the signing certificate. That copy becomes `Contents/embedded.provisionprofile`, and the app is signed with the added entitlements. Every signing step uses the SHA-1 of the certificate that was checked. Without `MOUTHTYPE_SIGN_IDENTITY`, that is the latest-expiring Developer ID identity in the keychain that the profile lists. `MOUTHTYPE_ICLOUD_ENVIRONMENT` defaults to `Production`. The packaging helper refuses an app that has only one of the profile and the iCloud entitlements, or that isn't set to Production.
+
+The profile expires. The check warns when fewer than 60 days are left and refuses an expired one. Then generate a new Developer ID profile for the same app ID in the Apple developer account, download it and point the variable at it. Do the same after changing the signing certificate.
 
 ## Signing and Sparkle
 

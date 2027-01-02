@@ -15,10 +15,8 @@ enum MatrixPillLayout {
     /// The least room for REC; a wider REC takes its own width.
     static let recSlot: CGFloat = 26
     static let clockSlot: CGFloat = 31
-    /// Minimal's slot for `MM:SS`.
-    static let longClockSlot: CGFloat = 36
-    /// Matrix sets `MM:SS` smaller, in a slot that stops short of its light window's right edge.
-    static let matrixLongClockSlot: CGFloat = 32
+    /// `MM:SS` is set smaller, in a slot that stops short of the cancel button and of the light window's right edge.
+    static let longClockSlot: CGFloat = 32
 
     static let columns = 13
     static let rows = 7
@@ -58,7 +56,6 @@ enum MatrixPillLayout {
         var recSlot = MatrixPillLayout.recSlot
         var clockSlot = MatrixPillLayout.clockSlot
         var longClockSlot = MatrixPillLayout.longClockSlot
-        var matrixLongClockSlot = MatrixPillLayout.matrixLongClockSlot
         var dotSize = MatrixPillLayout.dotSize
         var dotPitch = MatrixPillLayout.dotPitch
         var barWidth = MatrixPillLayout.barWidth
@@ -100,7 +97,7 @@ enum MatrixPillLayout {
             case .small: break
             case .standard:
                 (height, padLeft, padRight, lockedPadRight) = (45, 18, 18, 7)
-                (indicatorSlot, gap, clockSlot, longClockSlot, matrixLongClockSlot) = (15, 10, 46, 53, 48)
+                (indicatorSlot, gap, clockSlot, longClockSlot) = (15, 10, 46, 48)
                 (dotSize, dotPitch, barWidth, barPitch, barHeights) = (3, 4, 3, 6, [3, 13, 21, 31])
                 (meterWidth, controlSize, controlGap, wrapWidth) = (matrix ? 51 : 57, 31, 5, 280)
                 (messageVerticalPadding, detailGap, windowAfterClock, lampSize) = (11, 2, 7, 9)
@@ -109,7 +106,7 @@ enum MatrixPillLayout {
                 (messageLead, glow, dotRadius, dotStep, hairline) = (33, 3, 2.5, 10, 1)
             case .large:
                 (height, padLeft, padRight, lockedPadRight) = (60, 24, 24, 9)
-                (indicatorSlot, gap, clockSlot, longClockSlot, matrixLongClockSlot) = (20, 13, 61, 70, 63)
+                (indicatorSlot, gap, clockSlot, longClockSlot) = (20, 13, 61, 63)
                 (dotSize, dotPitch, barWidth, barPitch, barHeights) = (4, 5, 4, 8, [4, 18, 28, 42])
                 (meterWidth, controlSize, controlGap, wrapWidth) = (matrix ? 64 : 76, 41, 7, 373)
                 (messageVerticalPadding, detailGap, windowAfterClock, lampSize) = (15, 2, 9, 12)
@@ -284,7 +281,7 @@ enum MatrixPillLayout {
         let head = ClassicPillLayout.wrap(headline, width: m.wrapWidth) { measure($0, false) }
         let tail = (detail?.isEmpty == false) ? ClassicPillLayout.wrap(detail ?? "", width: m.wrapWidth) { measure($0, true) } : []
         let widest = (head.map { measure($0, false) } + tail.map { measure($0, true) }).max() ?? 0
-        let narrowest = m.labelX + m.messageLead + m.padRight
+        let narrowest = max(m.heldWidth, m.labelX + m.messageLead + m.padRight)
         let width = ClassicPillLayout.evenCeil(max(narrowest, m.textX + ceil(widest) + m.padRight), scale: scale)
 
         let stack = head.count * Int(headlineLineHeight.rounded()) + tail.count * Int(detailLineHeight.rounded())

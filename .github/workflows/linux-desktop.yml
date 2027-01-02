@@ -33,11 +33,11 @@ permissions:
 
 jobs:
   ubuntu-components:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     container:
-      # Official Ubuntu 26.04 index, resolved 2026-10-16. Hosted kernel remains Ubuntu 24.04.
-      image: ubuntu:26.04@sha256:2e27ff302056b2b96df4a524ce48e72c595abfe3fd7a3d923adf8e782e16896f
+      # Official Ubuntu 26.04 index, resolved 2026-10-16. The hosted runner kernel is also Ubuntu 26.04.
+      image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
       options: --init
     steps:
       - name: Install signed Ubuntu component prerequisites
@@ -83,7 +83,7 @@ jobs:
           if-no-files-found: warn
 
   arch-components:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     container:
       image: archlinux:base-20261011.0.609700@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0
@@ -204,10 +204,10 @@ jobs:
           if-no-files-found: warn
 
   fedora-desktop-package:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     container:
-      image: fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
+      image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
       options: --init
     steps:
       - name: Install Fedora build tools
@@ -221,7 +221,7 @@ jobs:
           bash packaging/rpm/test-install.sh "$RUNNER_TEMP"/rpms/mouthtype-linux-0.0.0-1*.x86_64.rpm "$RUNNER_TEMP"/rpms/mouthtype-linux-desktop-0.0.0-1*.noarch.rpm
 
   debian-package:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     container:
       # Official Ubuntu 24.04 index, resolved 2026-10-21.
@@ -259,7 +259,7 @@ jobs:
   debian-desktop-package:
     # The desktop package needs xdg-desktop-portal 1.19 or newer, which Ubuntu 24.04 does not have.
     needs: debian-package
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -294,7 +294,7 @@ jobs:
         run: bash packaging/debian/test-apt-repo.sh "$GITHUB_WORKSPACE" --desktop
 
   qml-render:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     container:
       image: archlinux:base-20261011.0.609700@sha256:3c64b538588416593f69a1aebd2f2ec0f2541b29159f32556fa7def2167147a0
@@ -338,7 +338,7 @@ jobs:
           if-no-files-found: warn
 
   qt-host:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     container:
       # Official Debian trixie index, resolved 2026-10-21. Same package set as tools/linux-qt/nas-run.sh.
@@ -386,7 +386,7 @@ jobs:
 
   desktop-acceptance:
     # gnome: T1 headless GNOME 50 image and acceptance.py gnome-portal. kde: T3 Fedora 44 image (kwin_wayland --virtual, xdg-desktop-portal-kde) and acceptance.py kde-portal.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:

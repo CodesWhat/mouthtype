@@ -41,11 +41,12 @@ private final class OffLoginService: LoginItemService {
     let model: SettingsModel
     let calls = AppCalls()
 
-    init() throws {
+    /// The app keeps both libraries in one folder, so they share its lock.
+    init(sharingFolder: Bool = false) throws {
         suite = TestDefaults.name("SettingsTransferTests")
         defaults = try #require(TestDefaults.suite(suite))
         dictionaryFolder = directory.appendingPathComponent("dictionary", isDirectory: true)
-        phrasesFolder = directory.appendingPathComponent("phrases", isDirectory: true)
+        phrasesFolder = sharingFolder ? dictionaryFolder : directory.appendingPathComponent("phrases", isDirectory: true)
         try FileManager.default.createDirectory(at: dictionaryFolder, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: phrasesFolder, withIntermediateDirectories: true)
         vocabulary = FileVocabulary(url: dictionaryFolder.appendingPathComponent("dictionary.json"))
@@ -126,9 +127,7 @@ private final class OffLoginService: LoginItemService {
         model.setSlashCommands(!CleanupSettings.load(defaults).slashCommands)
         model.setSpokenEmoji(!CleanupSettings.load(defaults).spokenEmoji)
         model.setNumbers(!CleanupSettings.load(defaults).numbers)
-        model.setTone(.excited)
-        model.setLowercaseStarts(true)
-        model.setDropFinalStop(true)
+        model.setDefaultTone(StyleOptions(capitalisation: .lowercase, endingPunctuation: .dropFinalFullStop, excited: true))
         model.setInstructions("Use British spelling.")
         model.updateAppStyles {
             try $0.set(bundleID: "test.editor", appName: "Editor", style: StylePreset.veryCasual.options, level: .light, instructions: "Short.")
@@ -168,8 +167,6 @@ private final class OffLoginService: LoginItemService {
         model.setFontFamily("Menlo", for: .heading)
         model.setDockIconMode(DockIconMode.current(defaults) == .always ? .never : .always)
         model.setEasyReader(true)
-        model.setAdvancedOptions(true)
         model.stats.setAchievementsEnabled(!AchievementStore(defaults: defaults).isEnabled)
-        model.stats.achievements.setShelfHidden(true)
     }
 }

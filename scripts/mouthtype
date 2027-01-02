@@ -9,7 +9,13 @@ usage: mouthtype <start|stop|toggle|cancel|copy-last|paste-last>
        mouthtype mcp
        mouthtype serve [--port 8787]
        mouthtype transcribe <file> [--format txt|srt|vtt|json] [--speakers]
-       mouthtype open [home|settings|stats|records|spellings|phrases|transcribe|general|microphone|writing|appearance|diagnostics]
+       mouthtype open [home|dictionary|transforms|style|stats|appearance|transcribe|settings|general|microphone|health]
+
+Older page names still work: spellings, phrases, writing, records, diagnostics.
+
+start, stop, toggle, cancel, copy-last, paste-last, mcp and serve need automation
+on. There's no switch in Settings. Turn it on in Terminal:
+  defaults write com.codeswhat.mouthtype automationEnabled -bool true
 USAGE
 }
 
@@ -65,10 +71,16 @@ case "$verb" in
         [ $# -le 2 ] || usage
         url="mouthtype://open"
         if [ $# -eq 2 ]; then
+            # Current names go out under the older ones, which every app version accepts.
             case "$2" in
-                home | settings | stats | records | spellings | phrases | transcribe | general | microphone | writing | appearance | diagnostics) url="$url?page=$2" ;;
+                dictionary) page=spellings ;;
+                transforms) page=phrases ;;
+                style) page=writing ;;
+                health) page=diagnostics ;;
+                home | settings | stats | records | spellings | phrases | transcribe | general | microphone | writing | appearance | diagnostics) page="$2" ;;
                 *) usage ;;
             esac
+            url="$url?page=$page"
         fi
         ;;
     *) usage ;;

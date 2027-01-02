@@ -34,6 +34,15 @@
 #                             and keeps .build/artifacts populated but is not path-independent.
 #   MOUTHTYPE_UNSIGNED=1      assemble the app but skip every codesign step (used by
 #                             scripts/verify-repeatable-build.sh; never ship this output)
+#   MOUTHTYPE_PROVISION_PROFILE
+#                             Developer ID provisioning profile. Embeds it and signs the app with the CloudKit
+#                             entitlements from scripts/icloud-entitlements.py, which checks a private copy
+#                             first; that copy is what gets embedded. It also picks the signing certificate:
+#                             without MOUTHTYPE_SIGN_IDENTITY, the latest-expiring Developer ID identity the
+#                             profile lists. Every codesign step uses its SHA-1. A relative path is from the
+#                             repo root. Unset (the default): no profile, no CloudKit.
+#   MOUTHTYPE_ICLOUD_ENVIRONMENT
+#                             CloudKit environment with a profile: Production (default) or Development
 #
 # The build maps the checkout path to /src in compiler output and pins the root package's
 # resource-bundle identifier, so the unsigned contents do not depend on the checkout's
@@ -53,7 +62,32 @@ fi
 OUT="${MOUTHTYPE_BUILD_DIR:-build}"
 APP="$OUT/Mouthtype.app"
 
-IDENTITY="${MOUTHTYPE_SIGN_IDENTITY:-$(python3 -I scripts/sign-identity.py)}"
+
+# The iCloud entitlements and the profile go together: an app with one and not the other is killed
+# at launch. Check before compiling, and embed the same bytes that were checked.
+PROFILE="${MOUTHTYPE_PROVISION_PROFILE:-}"
+PROFILE_DIR=""
+remove_profile_copy() {
+    if [ -n "$PROFILE_DIR" ]; then rm -rf "$PROFILE_DIR"; fi
+}
+if [ -z "$PROFILE" ]; then
+    IDENTITY="${MOUTHTYPE_SIGN_IDENTITY:-$(python3 -I scripts/sign-identity.py)}"
+    ENTITLEMENTS=packaging/Mouthtype.entitlements
+else
+    if [ "${MOUTHTYPE_UNSIGNED:-}" = "1" ]; then
+        echo "MOUTHTYPE_PROVISION_PROFILE cannot be used with MOUTHTYPE_UNSIGNED=1" >&2
+        exit 1
+    fi
+    PROFILE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mouthtype-profile.XXXXXX")"
+    trap remove_profile_copy EXIT
+    ENTITLEMENTS="$PROFILE_DIR/Mouthtype.entitlements"
+    cp "$PROFILE" "$PROFILE_DIR/embedded.provisionprofile" \
+        || { echo "Cannot read the provisioning profile $PROFILE" >&2; exit 1; }
+    IDENTITY="$(python3 -I scripts/icloud-entitlements.py "$PROFILE_DIR/embedded.provisionprofile" \
+        packaging/Mouthtype.entitlements "$ENTITLEMENTS" \
+        --environment "${MOUTHTYPE_ICLOUD_ENVIRONMENT:-Production}" --identity "${MOUTHTYPE_SIGN_IDENTITY:-}")" \
+        || { echo "Provisioning profile refused: $PROFILE" >&2; exit 1; }
+fi
 
 if [ -n "${MOUTHTYPE_SCRATCH_PATH:-}" ]; then
     mkdir -p "$MOUTHTYPE_SCRATCH_PATH"
@@ -111,7 +145,7 @@ cp packaging/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # actool's own AppIcon.icns output is discarded. Needs Xcode's actool; without it the .icns alone ships.
 if xcrun --find actool >/dev/null 2>&1; then
     ICON_OUT="$(mktemp -d)"
-    trap 'rm -rf "$ICON_OUT"' EXIT
+    trap 'rm -rf "$ICON_OUT"; remove_profile_copy' EXIT
     xcrun actool "$PWD/design/icon/AppIcon.icon" --compile "$ICON_OUT" \
         --output-format human-readable-text --notices --warnings --errors \
         --output-partial-info-plist "$ICON_OUT/icon-info.plist" \
@@ -121,6 +155,7 @@ if xcrun --find actool >/dev/null 2>&1; then
     test -s "$APP/Contents/Resources/Assets.car" || { echo "actool produced no Assets.car" >&2; exit 1; }
     rm -rf "$ICON_OUT"
     trap - EXIT
+    [ -z "$PROFILE_DIR" ] || trap remove_profile_copy EXIT
 else
     echo "! actool not found; shipping the .icns icon only (no Dark, Clear or Tinted appearances)."
 fi
@@ -131,6 +166,9 @@ plutil -replace CFBundleVersion -string "$BUILD_VERSION" "$APP/Contents/Info.pli
 plutil -insert MouthtypeDisplayVersion -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -insert MouthtypeSourceRevision -string "$(git rev-parse HEAD)" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+if [ -n "$PROFILE" ]; then
+    install -m 644 "$PROFILE_DIR/embedded.provisionprofile" "$APP/Contents/embedded.provisionprofile"
+fi
 
 # The bench target's fixtures bundle shares the products directory but isn't the app's.
 BUNDLES=()
@@ -192,7 +230,7 @@ done
 # The Fn guard helper is nested code in Contents/MacOS: signed before the app, with no entitlements.
 codesign --force --options runtime $TIMESTAMP --sign "$SIGN_AS" "$APP/Contents/MacOS/mouthtype-fn-guard"
 codesign --force --options runtime $TIMESTAMP \
-    --entitlements packaging/Mouthtype.entitlements \
+    --entitlements "$ENTITLEMENTS" \
     --sign "$SIGN_AS" "$APP"
 
 codesign --verify --deep --strict --verbose=2 "$APP"

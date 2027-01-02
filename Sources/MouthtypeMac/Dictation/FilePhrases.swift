@@ -75,33 +75,58 @@ final class FilePhrases: Sendable {
     }
 
     func save(original: Snippet?, phrase: Snippet) throws {
-        try lastGood.withLock { current in
-            var entries = try read()
-            let phrase = try Self.validate([phrase])[0]
-            if let original {
-                guard let index = entries.firstIndex(of: original) else { throw Failure.changed }
-                entries[index] = phrase
-            } else {
-                entries.append(phrase)
+        try locked {
+            try lastGood.withLock { current in
+                var entries = try read()
+                let phrase = try Self.validate([phrase])[0]
+                if let original {
+                    guard let index = entries.firstIndex(of: original) else { throw Failure.changed }
+                    entries[index] = phrase
+                } else {
+                    entries.append(phrase)
+                }
+                entries = try Self.validate(entries)
+                try write(entries)
+                current = entries
             }
-            entries = try Self.validate(entries)
-            try write(entries)
-            current = entries
         }
     }
 
-    func remove(_ phrase: Snippet) throws {
-        try lastGood.withLock { current in
-            var entries = try read()
-            guard let index = entries.firstIndex(of: phrase) else { throw Failure.changed }
-            entries.remove(at: index)
-            try write(entries)
-            current = entries
+    /// Returns where the phrase was, so `insert` can put it back.
+    @discardableResult
+    func remove(_ phrase: Snippet) throws -> Int {
+        try locked {
+            try lastGood.withLock { current -> Int in
+                var entries = try read()
+                guard let index = entries.firstIndex(of: phrase) else { throw Failure.changed }
+                entries.remove(at: index)
+                try write(entries)
+                current = entries
+                return index
+            }
+        }
+    }
+
+    /// Puts a removed phrase back at `index`, or at the end when the list is now shorter. Its trigger must still be free.
+    func insert(_ phrase: Snippet, at index: Int) throws {
+        try locked {
+            try lastGood.withLock { current in
+                var entries = try read()
+                entries.insert(phrase, at: min(max(index, 0), entries.count))
+                entries = try Self.validate(entries)
+                try write(entries)
+                current = entries
+            }
         }
     }
 
     /// Adds phrases in one write, keeping the saved ones. Throws `.changed` when the library isn't `expected` any more.
     func importPhrases(_ additions: [Snippet], expecting expected: [Snippet]) throws {
+        try locked { try importPhrasesHoldingLock(additions, expecting: expected) }
+    }
+
+    /// `importPhrases` for a caller that holds the library lock.
+    func importPhrasesHoldingLock(_ additions: [Snippet], expecting expected: [Snippet]) throws {
         try lastGood.withLock { current in
             var entries = try read()
             guard entries == expected else { throw Failure.changed }
@@ -109,6 +134,18 @@ final class FilePhrases: Sendable {
             try write(entries)
             current = entries
         }
+    }
+
+    /// Writes the whole list, for sync, which already holds the library lock.
+    func replace(with entries: [Snippet], marks: Bool) throws {
+        try lastGood.withLock { current in
+            try write(entries, marks: marks)
+            current = entries
+        }
+    }
+
+    private func locked<T>(_ body: () throws -> T) throws -> T {
+        try LibraryLock.saving(in: url.deletingLastPathComponent(), body)
     }
 
     static func triggerKey(_ text: String) -> String {
@@ -132,22 +169,35 @@ final class FilePhrases: Sendable {
         }
     }
 
-    private func read() throws -> [Snippet] {
+    func read() throws -> [Snippet] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        let data = try Data(contentsOf: url)
-        guard data.count <= 1_048_576 else { throw Failure.invalid("The phrase library is larger than 1 MB.") }
-        let entries: [Snippet]
-        do { entries = try JSONDecoder().decode([Snippet].self, from: data) } catch { throw Failure.invalid("The phrase library could not be read. Fix phrases.json and reload it.") }
-        return try Self.validate(entries)
+        return try Self.entries(in: Data(contentsOf: url))
     }
 
-    private func write(_ entries: [Snippet]) throws {
+    static let sizeLimit = 1_048_576
+
+    /// The list in a phrase file's contents, if it keeps the library's rules.
+    static func entries(in data: Data) throws -> [Snippet] {
+        guard data.count <= sizeLimit else { throw Failure.invalid("The phrase library is larger than 1 MB.") }
+        let entries: [Snippet]
+        do { entries = try JSONDecoder().decode([Snippet].self, from: data) } catch { throw Failure.invalid("The phrase library could not be read. Fix phrases.json and reload it.") }
+        return try validate(entries)
+    }
+
+    /// The contents of a phrase file holding `entries`.
+    static func encoded(_ entries: [Snippet]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         var data = try encoder.encode(entries)
         data.append(0x0A)
-        guard data.count <= 1_048_576 else { throw Failure.invalid("The phrase library is larger than 1 MB.") }
+        return data
+    }
+
+    private func write(_ entries: [Snippet], marks: Bool = true) throws {
+        let data = try Self.encoded(entries)
+        guard data.count <= Self.sizeLimit else { throw Failure.invalid("The phrase library is larger than 1 MB.") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if marks { try SyncMarker.noteStart(of: url, kind: .phrase) }
         try data.write(to: url, options: .atomic)
     }
 }

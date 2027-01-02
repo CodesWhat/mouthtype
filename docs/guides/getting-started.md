@@ -4,7 +4,7 @@ Install Mouthtype, set up its permissions and dictate your first sentence.
 
 ## What you need
 
-An Apple Silicon Mac running macOS 26 or later. That's the only supported setup for the current release, 0.14.0.
+An Apple Silicon Mac running macOS 26 or later. That's the only supported setup for Mouthtype 0.15.0.
 
 ## Install
 
@@ -46,7 +46,7 @@ A permission step moves on once it's granted, and Mouthtype checks Accessibility
 To go on without Accessibility, choose **Continue without it**. Mouthtype normally copies your dictation for you to paste with ⌘V. It can't identify password fields in this mode, so don't dictate passwords. See [secure fields](privacy-and-data.md#secure-fields). Voice editing, learned corrections and nearby-text hints stay off. Your shortcut then has to be a key with ⌘, ⌥ or ⌃, or a function key.
 
 > [!TIP]
-> If you close setup, it doesn't nag again on the next launch. Reopen it any time from **Settings → Health → Set Up Mouthtype**.
+> If you close setup, it doesn't nag again on the next launch. Reopen it any time from **Settings → Health → Set up Mouthtype**.
 
 ## Wait for the speech model
 

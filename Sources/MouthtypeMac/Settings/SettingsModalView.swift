@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Settings modal: a sheet of up to 960x640 inside the Mouthtype window, with search and a mini-nav (General, Microphone, Mac,
-/// Health, and Advanced while its footer switch is on). Escape clears a search, then closes; the close button closes. Nested editors (the shortcut recorder, Add application) open as another
+/// Health, and Advanced). Escape clears a search, then closes; the close button closes. Nested editors (the shortcut recorder, Add application) open as another
 /// sheet on top of this one, see `SettingsWindow.topmostWindow`.
 struct SettingsModalView: View {
     static let size = CGSize(width: 960, height: 640)
@@ -53,7 +53,6 @@ struct SettingsModalView: View {
         .onChange(of: model.settingsQuery) { _, query in model.announceSearch(matches: catalog.search(query).count) }
         // Counted here too, so search finds "remove imported" before Advanced has been opened.
         .task { await model.historyImport.refreshCount() }
-        // Here rather than on the row, so an import that turns Advanced off doesn't take its own result away.
         .sheet(isPresented: Binding(get: { model.transfer.showingImport }, set: { if !$0 { model.transfer.cancelImport() } })) {
             SettingsImportView(transfer: model.transfer).environment(\.designReading, reading)
         }
@@ -66,7 +65,7 @@ struct SettingsModalView: View {
 
     // MARK: Nav
 
-    private var pages: [SettingsModalPage] { SettingsModalPage.visible(advanced: model.advancedOptions) }
+    private var pages: [SettingsModalPage] { SettingsModalPage.allCases }
 
     private var searching: Bool { !model.settingsQuery.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -87,15 +86,11 @@ struct SettingsModalView: View {
             .onKeyPress(.upArrow) { moveNav(by: -1) }
             .onKeyPress(.downArrow) { moveNav(by: 1) }
             Spacer(minLength: 12)
-            VStack(spacing: 10) {
-                footerSwitch(.advancedOptions, "Advanced options", isOn: Binding(get: { model.advancedOptions }, set: { model.setAdvancedOptions($0) }))
-                    .accessibilityIdentifier("settings-advanced-options")
-                footerSwitch(.easyReader, "Easy Reader", isOn: Binding(get: { model.easyReader }, set: { model.setEasyReader($0) }))
-                    .accessibilityIdentifier("settings-easy-reader")
-                    .help("Use larger text, stronger contrast and more space in Settings.")
-            }
-            .padding(.top, 12).padding(.bottom, 10)
-            .overlay(alignment: .top) { DesignHairline() }
+            footerSwitch(.easyReader, "Easy Reader", isOn: Binding(get: { model.easyReader }, set: { model.setEasyReader($0) }))
+                .accessibilityIdentifier("settings-easy-reader")
+                .help("Use larger text, stronger contrast and more space in Settings.")
+                .padding(.top, 12).padding(.bottom, 10)
+                .overlay(alignment: .top) { DesignHairline() }
             Text("Mouthtype \(version)").font(DesignFont.sans(reading.enlarged ? 14 : 12.5)).foregroundStyle(reading.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
         }
@@ -219,7 +214,8 @@ struct SettingsModalView: View {
             trailing()
         }
         .frame(minHeight: DesignReading.controlHeight)
-        .padding(.horizontal, 48).padding(.top, 26).padding(.bottom, 8)
+        // The wider trailing side keeps a menu beside the title 24 pt short of the close button.
+        .padding(.leading, 48).padding(.trailing, 66).padding(.top, 26).padding(.bottom, 8)
     }
 
     private var pageBody: some View {

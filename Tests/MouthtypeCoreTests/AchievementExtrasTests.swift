@@ -34,7 +34,7 @@ import Testing
 
     private func evaluate(_ store: TranscriptStore) throws -> [AchievementStatus] {
         let snapshot = try store.statsSnapshot(now: now, timeZone: zone)
-        return AchievementEngine.evaluate(AchievementInput(snapshot: snapshot, extras: try store.achievementExtras(calibrated: false)))
+        return AchievementEngine.evaluate(AchievementInput(snapshot: snapshot, extras: try store.achievementExtras()))
     }
 
     private func state(_ statuses: [AchievementStatus], _ id: String) -> AchievementState { statuses.first { $0.id == id }!.state }
@@ -96,7 +96,7 @@ import Testing
                     arguments: [id])
             }
         }
-        let extras = try store.achievementExtras(calibrated: false)
+        let extras = try store.achievementExtras()
         #expect(extras == AchievementExtras())
         let statuses = try evaluate(store)
         #expect(statuses.filter(\.isEarned).isEmpty)
@@ -167,7 +167,7 @@ import Testing
         let offer = try store.recordCorrectionOffer(dictationID: id, heard: "a", corrected: "b")
         let before = store.inputsRevision
         let countBefore = try store.statsSnapshot(now: now, timeZone: zone).report.dictationCount
-        #expect(try store.achievementExtras(calibrated: false).rememberedCount == 0)
+        #expect(try store.achievementExtras().rememberedCount == 0)
 
         let posts = PostCounter()
         let observer = NotificationCenter.default.addObserver(
@@ -179,7 +179,7 @@ import Testing
         #expect(try store.statsSnapshot(now: now, timeZone: zone).report.dictationCount == countBefore)
         #expect(store.inputsRevision > before)
         #expect(posts.count == 1)
-        let extras = try store.achievementExtras(calibrated: false)
+        let extras = try store.achievementExtras()
         #expect(extras.rememberedCount == 1 && extras.firstRememberedDay == "2026-10-01")
     }
 
@@ -193,7 +193,7 @@ import Testing
         for (index, app) in ["C", "D", "E"].enumerated() {
             try insert(store, day: "2026-10-0\(6 + index)", at: Self.origin + Double(5 + index) * 86_400, app: app)
         }
-        let extras = try store.achievementExtras(calibrated: false)
+        let extras = try store.achievementExtras()
         #expect(extras.day("longest", reaching: 150) == "2026-10-02")
         #expect(extras.day("longest", reaching: 300) == "2026-10-04")
         #expect(extras.day("longest", reaching: 600) == "2026-10-04")

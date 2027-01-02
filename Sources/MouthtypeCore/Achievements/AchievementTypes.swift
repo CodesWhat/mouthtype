@@ -72,8 +72,6 @@ public struct AchievementExtras: Equatable, Sendable {
     public var longestDurationDay: String?
     /// `trophy:count` (as in `apps:5`) to the local day the log first shows that level reached. Days only, never text.
     public var levelDays: [String: String]
-    /// An accepted typing calibration exists.
-    public var calibrated: Bool
     /// Local action counts. Not in the log, so they start at install and are never backfilled.
     public var counters: AchievementCounters
 
@@ -81,7 +79,7 @@ public struct AchievementExtras: Equatable, Sendable {
         days: [Day] = [], distinctApps: Int = 0, thirdAppDay: String? = nil, handsFreeCount: Int = 0,
         handsFreeFirstDay: String? = nil, snippetCount: Int = 0, snippetTenthDay: String? = nil, rememberedCount: Int = 0,
         firstRememberedDay: String? = nil, nightOwlDay: String? = nil, longestDurationMs: Int? = nil,
-        longestDurationDay: String? = nil, levelDays: [String: String] = [:], calibrated: Bool = false,
+        longestDurationDay: String? = nil, levelDays: [String: String] = [:],
         counters: AchievementCounters = AchievementCounters()
     ) {
         self.days = days
@@ -97,7 +95,6 @@ public struct AchievementExtras: Equatable, Sendable {
         self.longestDurationMs = longestDurationMs
         self.longestDurationDay = longestDurationDay
         self.levelDays = levelDays
-        self.calibrated = calibrated
         self.counters = counters
     }
 

@@ -29,6 +29,23 @@ import Testing
         #expect(try #require(saved.first { $0.id == kept }).isOrphan == false)
     }
 
+    @Test func savedAndFinishedRecordingsCarryTheirStoredDay() throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        // 2 a.m. on the 7th in Tokyo, still the 6th in New York.
+        let start = Date(timeIntervalSince1970: 1_796_576_400)
+        let id = try rig.store.begin(DictationStart(startedAt: start, timeZone: tokyo))
+        let audio = try rig.archive.write(samples: [Float](repeating: 0.1, count: 16_000), id: id)
+        try rig.store.recordCapture(id, CaptureRecord(audioPath: audio.url.path))
+        try rig.store.finish(id, status: .failed)
+        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: start.addingTimeInterval(60))
+        #expect(saved.map(\.day) == ["2026-12-07"])
+        try rig.store.recordInsertion(id, InsertionRecord(finalText: "done"))
+        let finished = DictationRecovery.completed(rows: try rig.store.recentTakes(limit: 1), archive: rig.archive)
+        #expect(finished.map(\.day) == ["2026-12-07"])
+    }
+
     @Test func recoverableTakesCarryTheLanguageTheyWereTranscribedIn() throws {
         let rig = try Rig()
         defer { rig.cleanUp() }

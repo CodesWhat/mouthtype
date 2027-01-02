@@ -1,4 +1,5 @@
 import CryptoKit
+import FluidAudio
 import Foundation
 import Testing
 @testable import MouthtypeCore
@@ -34,7 +35,9 @@ import Testing
     }
 
     private func makeCache() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("adopt-\(UUID().uuidString)", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("adopt-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("model", isDirectory: true)
         let weightsDir = folder.appendingPathComponent("Model.mlmodelc/weights", isDirectory: true)
         try FileManager.default.createDirectory(at: weightsDir, withIntermediateDirectories: true)
         try weights.write(to: weightsDir.appendingPathComponent("weight.bin"))
@@ -46,25 +49,40 @@ import Testing
         try? String(contentsOf: folder.appendingPathComponent(ModelCacheAdoption.markerName), encoding: .utf8)
     }
 
+    private func removeCache(_ folder: URL) {
+        try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
+    }
+
     @Test func completeCacheIsAdoptedWithoutAnyNetworkAndGetsFluidAudiosMarker() async throws {
         let folder = try makeCache()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { removeCache(folder) }
         // adopt takes no network dependency at all, so this is the offline first launch.
         #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .adopted)
         #expect(marker(folder) == pin.revision + "\n")
         #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .hasMarker)
     }
 
+    @Test(.timeLimit(.minutes(1))) func adoptionWritesTheMarkerOnlyWithTheModelLock() async throws {
+        let folder = try makeCache()
+        defer { removeCache(folder) }
+        try await ModelKeeper.keeping(folder, pin: pin, provesModel: false, manifest: manifest) {
+            #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .lockUnavailable)
+            #expect(marker(folder) == nil)
+        }
+        #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .adopted)
+        #expect(marker(folder) == pin.revision + "\n")
+    }
+
     @Test func extraFilesFluidAudioNeverLoadsDoNotBlockAdoption() async throws {
         let folder = try makeCache()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { removeCache(folder) }
         try Data("other".utf8).write(to: folder.appendingPathComponent("stray.bin"))
         #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .adopted)
     }
 
     @Test func aMissingListedFileDoesNotAdopt() async throws {
         let folder = try makeCache()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { removeCache(folder) }
         try FileManager.default.removeItem(at: folder.appendingPathComponent("Model.mlmodelc/weights/weight.bin"))
         #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .incomplete)
         #expect(marker(folder) == nil)
@@ -72,7 +90,7 @@ import Testing
 
     @Test func aChangedFileDoesNotAdopt() async throws {
         let folder = try makeCache()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { removeCache(folder) }
         // Same size, different content, for both the LFS and the plain file.
         try Data("compiled model weightz".utf8).write(to: folder.appendingPathComponent("Model.mlmodelc/weights/weight.bin"))
         #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .incomplete)
@@ -84,7 +102,7 @@ import Testing
 
     @Test func aLeftoverPartialFileDoesNotAdopt() async throws {
         let folder = try makeCache()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { removeCache(folder) }
         try Data("half".utf8).write(to: folder.appendingPathComponent("Model.mlmodelc/weights/other.bin.partial"))
         #expect(await ModelCacheAdoption.adopt(pin, folder: folder, manifest: manifest) == .incomplete)
         #expect(marker(folder) == nil)
@@ -92,7 +110,7 @@ import Testing
 
     @Test func aManifestForAnotherRevisionDoesNotAdopt() async throws {
         let folder = try makeCache()
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { removeCache(folder) }
         let other = ModelPins.Pin(repo: pin.repo, revision: String(repeating: "d", count: 40))
         #expect(await ModelCacheAdoption.adopt(other, folder: folder, manifest: manifest) == .noManifest)
         #expect(marker(folder) == nil)
@@ -125,6 +143,10 @@ import Testing
                 #expect(entry.files.contains { $0.path.hasPrefix(bundle + ".mlmodelc/") }, "\(pin.repo) lacks \(bundle)")
             }
             #expect(entry.files.allSatisfy { ($0.sha256?.count == 64) != ($0.blob?.count == 40) })
+        }
+        for pin in [ModelPins.parakeetV2, ModelPins.parakeetV3] {
+            let files = try #require(manifest.repos[pin.repo]?.files)
+            #expect(files.contains { $0.path == ModelNames.ASR.vocabularyFile })
         }
     }
 }

@@ -21,10 +21,14 @@ import Observation
     private(set) var importSource = SpellingImportSource.mouthtype
     private(set) var importError: String?
     private(set) var importMessage: String?
+    /// The failed export shown in `error`, so a later export clears that and leaves other errors.
+    private var exportError: String?
     var showingImport = false
     /// Called after a save, delete or import changed the library file.
     @ObservationIgnored var onLibraryChanged: @MainActor () -> Void = {}
-    var canImport: Bool { !isDirty && !loadFailed && importError == nil && importPreview?.canImport == true }
+    /// The last import was only kept out by another program, so the same preview can be imported again.
+    private var isImportKeptOut = false
+    var canImport: Bool { !isDirty && !loadFailed && (importError == nil || isImportKeptOut) && importPreview?.canImport == true }
 
     func previewImport(data: Data, fileName: String, source: SpellingImportSource = .mouthtype) {
         guard !isDirty, !loadFailed else { return }
@@ -58,14 +62,20 @@ import Observation
         guard !loadFailed else { return }
         do {
             try Data(SpellingCSV.export(items).utf8).write(to: url, options: .atomic)
+            if error == exportError { error = nil }
             importMessage = "Exported \(items.count) spelling\(items.count == 1 ? "" : "s")."
-        } catch { importMessage = "Could not export: \(error.localizedDescription)" }
+        } catch {
+            importMessage = nil
+            exportError = "Couldn't export the dictionary: \(error.localizedDescription) Your spellings are unchanged."
+            self.error = exportError
+        }
     }
 
     func cancelImport() {
         showingImport = false
         importPreview = nil
         importError = nil
+        isImportKeptOut = false
         importFileName = ""
     }
 
@@ -79,8 +89,12 @@ import Observation
             onLibraryChanged()
             importMessage = "Imported \(count) spelling\(count == 1 ? "" : "s")."
         } catch FileVocabulary.WriteError.changed {
+            isImportKeptOut = false
             importError = "The spelling library changed after this preview. Cancel and choose the file again."
-        } catch { importError = error.localizedDescription }
+        } catch {
+            isImportKeptOut = error is LibraryLock.Busy
+            importError = error.localizedDescription
+        }
     }
 
     /// The saved words, one per spelling, in the order their first rule appears in the library.
@@ -181,25 +195,57 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
-    func delete() {
-        guard !isDirty, !loadFailed, !original.isEmpty else { return }
+    /// The sheet's Delete. It takes out the saved word and drops any draft typed over it, so the sheet asks first when there is one.
+    /// Returns how to put the word back, or nil when nothing was deleted.
+    @discardableResult
+    func delete() -> DeletedItem? {
+        guard !loadFailed, let name = original.first?.written else { return nil }
         do {
-            try store.removeAll(original)
+            let removed = try store.removeAll(original)
             setDraft([], editing: false)
             reload()
             onLibraryChanged()
-        } catch { self.error = error.localizedDescription }
+            return deleted(name, removed)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
     }
 
     /// The trash on a word's row. The sheet stays shut, so a failure shows on the page.
-    func delete(_ word: SpellingWord) {
-        guard !isDirty, !loadFailed else { return }
+    @discardableResult
+    func delete(_ word: SpellingWord) -> DeletedItem? {
+        guard !isDirty, !loadFailed else { return nil }
         do {
-            try store.removeAll(word.rules)
+            let removed = try store.removeAll(word.rules)
             error = nil
             reload()
             onLibraryChanged()
-        } catch { self.error = error.localizedDescription }
+            return deleted(word.written, removed)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func deleted(_ name: String, _ removed: [FileVocabulary.RemovedEntry]) -> DeletedItem {
+        // The page may have saved other words by the time of the Undo, so the restore doesn't insist the file is as the delete left
+        // it. It still refuses a heard phrase that has been taken since.
+        let entries = removed.map {
+            var entry = $0
+            entry.contentsAfter = nil
+            return entry
+        }
+        return DeletedItem(name: name) { [self] in
+            do {
+                try store.restore(entries)
+                reload()
+                onLibraryChanged()
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     /// The star beside a word: favour it while recognising. Saves straight away, so it waits for a clean page.
@@ -247,5 +293,7 @@ struct SpellingWord: Identifiable, Equatable {
     var starred: Bool { !rules.isEmpty && rules.allSatisfy(\.starred) }
     /// Everyday-word warning for the first heard form that needs one.
     var warning: String? { rules.lazy.compactMap { OrdinaryWords.warning(for: $0) }.first }
+    /// The warning in two words, shown under the word in the list.
+    var warningReason: String? { warning == nil ? nil : (hasEverydayPhrase ? "Everyday phrase" : "Everyday word") }
     var hasEverydayPhrase: Bool { rules.contains { OrdinaryWords.warning(for: $0) != nil && $0.heard.trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isWhitespace) } }
 }

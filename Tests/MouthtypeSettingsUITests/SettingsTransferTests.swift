@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import MouthtypeCore
 import Testing
@@ -68,6 +69,37 @@ import Testing
         #expect(again.isEmpty)
         #expect(again.alreadySaved == 3)
         #expect(!target.model.transfer.canImport)
+    }
+
+    @Test func anImportWhileAnotherProgramHasTheLibraryChangesNothing() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try fixture.vocabulary.save(heard: "a", written: "A")
+        fixture.preview(try Fixture.file(settings: ["pill.size": "large"], dictionary: [["heard": "b", "written": "B"]]))
+        let size = fixture.model.pillSize
+        let folder = fixture.vocabulary.url.deletingLastPathComponent()
+        let descriptor = open(folder.appendingPathComponent(LibraryLock.fileName).path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR)
+        #expect(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+        fixture.model.transfer.confirmImport()
+        close(descriptor)
+        #expect(fixture.model.transfer.error == "Your settings weren't changed. Another program is changing your library. Try again.")
+        #expect(fixture.model.transfer.result == nil && fixture.model.pillSize == size)
+        #expect(try fixture.vocabulary.allRules().map(\.heard) == ["a"])
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.spellings == 1 && fixture.model.pillSize == .large)
+    }
+
+    /// A part's family is trimmed as it's saved, and the text font's is kept as the file has it.
+    @Test func aFontFamilyWithSpacesAroundItStillImports() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let font = ["choice": "custom", "family": "Menlo "]
+        fixture.preview(try Fixture.file(settings: ["text.font": font, "text.roleFonts": ["heading": "Menlo "]]))
+        #expect(fixture.model.transfer.plan?.skipped == [])
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.notApplied == [])
+        #expect(TextFontPreference.current(fixture.defaults) == .custom("Menlo "))
+        #expect(TextFontOverrides.load(fixture.defaults).families == [.heading: "Menlo"])
     }
 
     @Test func pillSizeImportsSmallAndStillReadsOlderFiles() throws {
@@ -226,7 +258,7 @@ import Testing
         let fixture = try Fixture()
         defer { fixture.tearDown() }
         var settings: [String: Any] = [:]
-        for key in PortableSettings.excluded.keys { settings[key] = true }
+        for key in PortableSettings.excluded.keys where key != TypingBaselinePreference.key { settings[key] = true }
         #expect(PortableSettings.excluded.keys.allSatisfy { PortableSettings.named($0) == nil })
         let before = fixture.saved as NSDictionary
         fixture.preview(try Fixture.file(settings: settings))
@@ -240,6 +272,65 @@ import Testing
         fixture.model.transfer.confirmImport()
         #expect(fixture.model.transfer.result?.settings == 1)
         for key in PortableSettings.excluded.keys { #expect(fixture.saved[key] == nil, "\(key) was written") }
+    }
+
+    @Test(arguments: [false, true], [40.0, 77.0])
+    func importsVersion014SettingsWithRetiredKeys(hidden: Bool, speed: Double) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let earned = ["first_words": "2026-10-01"]
+        fixture.defaults.set(earned, forKey: AchievementStore.earnedKey)
+        fixture.defaults.set(["first_words"], forKey: AchievementStore.seenKey)
+        let data = Data(
+            """
+            {
+              "format": "mouthtype.settings", "version": 1, "app": "0.14.0",
+              "settings": {
+                "app.advancedOptions": false,
+                "trophies.achievements": true,
+                "trophies.hideShelf": \(hidden),
+                "typingBaselineWPM": \(speed),
+                "cleanup.defaultTone": {
+                  "capitalisation": "lowercase", "endingPunctuation": "keep", "excited": true
+                }
+              }
+            }
+            """.utf8)
+        fixture.preview(data)
+        let plan = try #require(fixture.model.transfer.plan)
+        #expect(fixture.model.transfer.error == nil)
+        #expect(plan.unknown == 0 && plan.skipped.isEmpty)
+        #expect(TypingBaselinePreference.current(fixture.defaults) == 40)
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.error == nil && fixture.model.transfer.result?.notApplied == [])
+        #expect(fixture.model.stats.achievements.isEnabled == !hidden)
+        #expect(TypingBaselinePreference.current(fixture.defaults) == speed)
+        #expect(fixture.defaults.object(forKey: TypingBaselinePreference.key) as? Double == speed)
+        #expect(fixture.model.cleanup.style == StyleOptions(capitalisation: .lowercase, endingPunctuation: .keep, excited: true))
+        let store = AchievementStore(defaults: fixture.defaults)
+        #expect(store.earned == earned && store.seen == ["first_words"])
+
+        let removed: Set<String> = ["app.advancedOptions", "trophies.hideShelf", "typingBaselineWPM"]
+        let exported = try SettingsFile.parse(SettingsTransferEngine.export(from: fixture.model))
+        #expect(removed.isDisjoint(with: exported.settings.keys))
+        #expect(removed.isDisjoint(with: SettingsSync.settings.map(\.name)))
+        #expect(exported.settings["trophies.achievements"] == .bool(!hidden))
+        #expect(exported.settings["cleanup.defaultTone"] != nil)
+    }
+
+    /// A build before release could save a second-key choice. A file or defaults still holding it change nothing.
+    @Test(arguments: [false, true])
+    func aFileNamingARemovedSettingIsIgnored(leftInDefaults: Bool) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        if leftInDefaults { fixture.defaults.set("f13", forKey: "triggerKey") }
+        fixture.preview(try Fixture.file(settings: ["input.triggerKey": "f13", "triggerKey": "f13", "app.easyReader": true]))
+        #expect(fixture.model.transfer.plan?.unknown == 2)
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.settings == 1)
+        #expect(fixture.model.easyReader)
+        #expect(fixture.saved["input.triggerKey"] == nil)
+        #expect(fixture.saved["triggerKey"] as? String == (leftInDefaults ? "f13" : nil))
     }
 
     // MARK: Spellings and phrases
@@ -317,6 +408,27 @@ import Testing
         #expect(!fixture.model.easyReader)
         #expect((try? Data(contentsOf: url)) == contents)
         #expect(try fixture.vocabulary.allRules().count == (hadDictionary ? 1 : 0))
+    }
+
+    /// The rollback runs under the lock the import already holds. Taking it again would wait it out and leave the spellings.
+    @Test(arguments: [true, false]) func oneFolderRollsBackTheSpellingsUnderItsOneLock(hadDictionary: Bool) throws {
+        let fixture = try Fixture(sharingFolder: true)
+        defer { fixture.tearDown() }
+        if hadDictionary { try fixture.vocabulary.save(heard: "priya", written: "Priya") }
+        try fixture.phraseStore.save(original: nil, phrase: Snippet(trigger: "kept", expansion: "K"))
+        let contents = try? Data(contentsOf: fixture.vocabulary.url)
+        fixture.preview(
+            try Fixture.file(dictionary: [["heard": "new", "written": "New"]], phrases: [["trigger": "sign off", "expansion": "Thanks"]]))
+        // Read but not replaced, while the folder still takes the spellings.
+        let phrases = fixture.phraseStore.url.path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: phrases)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: phrases) }
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result == nil)
+        let error = try #require(fixture.model.transfer.error)
+        #expect(!error.contains("but the new spellings were"), "\(error)")
+        #expect((try? Data(contentsOf: fixture.vocabulary.url)) == contents)
+        #expect(try fixture.phraseStore.all().map(\.trigger) == ["kept"])
     }
 
     @Test func anUnreadableDictionaryBlocksTheWholeImport() throws {
@@ -754,9 +866,7 @@ import Testing
             "text.roleFonts": { $0.fontOverrides.families == $1.fontOverrides.families },
             "app.showInDock": { $0.dockIconMode == $1.dockIconMode },
             "app.easyReader": { $0.easyReader == $1.easyReader },
-            "app.advancedOptions": { $0.advancedOptions == $1.advancedOptions },
             "trophies.achievements": { $0.stats.achievements.isEnabled == $1.stats.achievements.isEnabled },
-            "trophies.hideShelf": { $0.stats.achievements.isShelfHidden == $1.stats.achievements.isShelfHidden },
         ]
         for tone in ToneShortcut.tones {
             rows["shortcut.tone.\(tone.rawValue)"] = { $0.toneShortcuts[tone] == $1.toneShortcuts[tone] }
@@ -803,7 +913,7 @@ import Testing
         #expect(speakers == [true])
 
         let calls = target.calls
-        #expect(calls.cleanup == 10)
+        #expect(calls.cleanup == 8, "the default tone updates cleanup once")
         #expect(calls.skins == Array(repeating: source.model.skin, count: 4), "style, size, position and colour each redraw the pill")
         #expect(calls.recordingModes == [.toggle])
         #expect(calls.mouseTriggers == [.middle])

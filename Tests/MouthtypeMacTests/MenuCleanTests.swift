@@ -158,15 +158,11 @@ import MouthtypeCore
         #expect(!state.cleanupNeedsAttention)
     }
 
-    @Test func advancedPreferencesKeepCustomToneLearningAndTerminalFlags() {
+    @Test func advancedPreferencesKeepLearningAndTerminalFlags() {
         let name = TestDefaults.name("MenuCleanTests")
         let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(model.learnCorrections && model.chunkedTerminals.isEmpty)
-        model.setLowercaseStarts(true)
-        #expect(model.cleanup.style.preset == nil)
-        model.setDropFinalStop(true)
-        #expect(model.cleanup.style == StylePreset.veryCasual.options)
         model.setLearnCorrections(false)
         #expect(!CorrectionSettings.isEnabled(defaults))
         model.setChunks(true, bundleID: "com.mitchellh.ghostty")
@@ -238,7 +234,7 @@ import MouthtypeCore
         #expect(
             layout == [
                 "Open Mouthtype", "Settings…", "|", "Paste Last Take", "Copy Last Take", "|",
-                "Transform Selection", "Transcribe Audio File…", "|", "How to Use Mouthtype…", "About Mouthtype", "Support Mouthtype", "Quit",
+                "Transform Selection", "Transcribe File…", "|", "How to Use Mouthtype…", "About Mouthtype", "Support Mouthtype", "Quit",
             ])
         #expect(daily.menu.items.filter { $0.image != nil }.map(\.title) == [])
         state.microphoneStatus = .denied

@@ -309,3 +309,27 @@ test("installVitalsFlush sends buffered CLS and INP once across visibilitychange
   win.dispatchEvent(new Event("pagehide"));
   assert.equal(later.length, 0, "cleanup removes the listeners");
 });
+
+test("our test visit marks page views and clicks, and no other query value does", () => {
+  const sentOnLoad = (search) => {
+    const options = createPostHogOptions(ROUTES, "", {}, search);
+    return [envelope("$pageview"), envelope("cta activated", { cta_id: "download" })].map(
+      (event) => options.before_send(event).properties,
+    );
+  };
+  for (const properties of sentOnLoad("?utm_medium=email&utm_source=codeswhat-test")) {
+    assert.equal(properties.utm_source, "codeswhat-test");
+    assert.equal("utm_medium" in properties, false);
+  }
+  for (const search of [
+    "",
+    "?utm_source=newsletter",
+    "?utm_source=CodesWhat-Test",
+    "?utm_source=codeswhat-test&utm_source=newsletter",
+    "?utm_campaign=codeswhat-test",
+  ]) {
+    for (const properties of sentOnLoad(search)) {
+      assert.equal("utm_source" in properties, false, search);
+    }
+  }
+});

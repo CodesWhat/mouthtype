@@ -73,6 +73,8 @@ struct DismissedSuggestions: Codable, Equatable {
     /// The inputs the last finished run saw. An identical read (same take count, newest take and rules) reuses its result.
     @ObservationIgnored private var lastRun: Computed?
     @ObservationIgnored private var undoTask: Task<Void, Never>?
+    /// How long Undo stays up. Tests shorten it.
+    @ObservationIgnored var undoDuration = Duration.seconds(8)
 
     struct Computed: Sendable {
         var records: [TakeRecord]
@@ -179,20 +181,15 @@ struct DismissedSuggestions: Codable, Equatable {
         if next != suggestions { suggestions = next }
     }
 
-    /// Saves each heard form through the editor's save path. All or nothing: a failure rolls back what was added.
+    /// Saves every heard form through the editor's save path, in one write, so a failure leaves nothing to roll back.
     func add(_ suggestion: SpellingSuggestion) {
         guard suggestion.kind != .removeHazard else { return }
-        var added: [DictionaryRule] = []
-        do {
-            for heard in suggestion.heardForms {
-                let rule = DictionaryRule(
-                    heard: heard.split(whereSeparator: \.isWhitespace).joined(separator: " "),
-                    written: suggestion.written.trimmingCharacters(in: .whitespacesAndNewlines))
-                try vocabulary.save(original: nil, rule: rule)
-                added.append(rule)
-            }
-        } catch {
-            for rule in added { _ = try? vocabulary.remove(rule) }
+        let added = suggestion.heardForms.map {
+            DictionaryRule(
+                heard: $0.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+                written: suggestion.written.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        do { try vocabulary.saveWord(original: [], rules: added) } catch {
             self.error = error.localizedDescription
             return
         }
@@ -234,6 +231,10 @@ struct DismissedSuggestions: Codable, Equatable {
             clearUndo()
             error = FileVocabulary.WriteError.staleUndo.errorDescription
             startReload()
+        } catch let busy as LibraryLock.Busy {
+            error = busy.localizedDescription
+            // The wait for the lock came out of the time there is to try again.
+            setUndo(undo)
         } catch { self.error = error.localizedDescription }
     }
 
@@ -261,8 +262,8 @@ struct DismissedSuggestions: Codable, Equatable {
     private func setUndo(_ value: Undo) {
         undo = value
         undoTask?.cancel()
-        undoTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(8))
+        undoTask = Task { @MainActor [weak self, undoDuration] in
+            try? await Task.sleep(for: undoDuration)
             guard !Task.isCancelled else { return }
             self?.undo = nil
         }

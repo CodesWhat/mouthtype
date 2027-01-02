@@ -239,6 +239,22 @@ final class MouthtypeSmokeTests: XCTestCase {
         return text
     }
 
+    func testDictationWithoutAccessibilityCopiesInsteadOfPasting() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["UI_SMOKE_BEFORE_GRANT"] == "1", "Runs before the CI Accessibility grant")
+        launchMouthtype(insertion: true)
+        waitForReady()
+        let text = try openThrowawayDocument()
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("before-dictation", forType: .string))
+        XCTAssertTrue(isFrontmost(Self.textEditBundleID))
+        send(try XCTUnwrap(URL(string: "mouthtype://smoke/dictate")))
+
+        XCTAssertTrue(element(containing: "Copied. Press").waitForExistence(timeout: Self.dictationTimeout))
+        XCTAssertEqual(pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), Self.smokeTranscript)
+        XCTAssertEqual(text.value as? String, "", "No text should be inserted without Accessibility")
+    }
+
     /// One dictation end to end with the app's fake engine and capture, but real focus reading and real insertion: the take must
     /// land in a TextEdit document. Needs Accessibility for Mouthtype, which the workflow grants through TCC (see the README); a
     /// run without that grant skips here, because without it the take can only go to the Copy card.

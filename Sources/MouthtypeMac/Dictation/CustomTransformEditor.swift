@@ -12,6 +12,8 @@ import Observation
     var instruction = ""
     private(set) var error: String?
     private(set) var loadFailed = false
+    /// True while its New or Edit sheet is up.
+    private(set) var isEditing = false
     /// Called after the saved list changes, so a menu built from it can refresh.
     @ObservationIgnored var onChanged: () -> Void = {}
 
@@ -43,19 +45,25 @@ import Observation
     func select(_ transform: CustomTransform) {
         guard !isDirty else { return }
         setDraft(transform)
+        isEditing = true
         error = nil
     }
 
     func newTransform() {
         guard !isDirty else { return }
         setDraft(nil)
+        isEditing = true
         error = nil
     }
 
     func cancel() {
         setDraft(original)
         error = nil
+        isEditing = false
     }
+
+    /// The sheet went away with its page, which keeps the draft.
+    func endEditing() { isEditing = false }
 
     func save() {
         guard canSave else { return }
@@ -67,24 +75,49 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
-    func delete() {
-        guard !isDirty, !loadFailed, let original else { return }
+    /// The sheet's Delete. It takes out the saved transform and drops any draft typed over it, so the sheet asks first when there is
+    /// one. Returns how to put the transform back, or nil when nothing was deleted.
+    @discardableResult
+    func delete() -> DeletedItem? {
+        guard !loadFailed, let original else { return nil }
         do {
-            try store.remove(id: original.id)
+            let removed = try store.remove(id: original.id)
             setDraft(nil)
             reload()
             onChanged()
-        } catch { self.error = error.localizedDescription }
+            return removed.map { deleted($0) }
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
     }
 
     /// The trash on a transform's row, which leaves the draft alone.
-    func delete(_ transform: CustomTransform) {
-        guard !isDirty, !loadFailed else { return }
+    @discardableResult
+    func delete(_ transform: CustomTransform) -> DeletedItem? {
+        guard !isDirty, !loadFailed else { return nil }
         do {
-            try store.remove(id: transform.id)
+            let removed = try store.remove(id: transform.id)
             reload()
             onChanged()
-        } catch { self.error = error.localizedDescription }
+            return removed.map { deleted($0) }
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func deleted(_ removed: CustomTransformStore.Removed) -> DeletedItem {
+        DeletedItem(name: removed.transform.name) { [self] in
+            do {
+                try store.restore(removed)
+                reload()
+                onChanged()
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     private func setDraft(_ transform: CustomTransform?) {

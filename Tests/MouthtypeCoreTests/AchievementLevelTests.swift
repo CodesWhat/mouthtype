@@ -29,7 +29,7 @@ import Testing
         Row(trophy: "hands", measure: .hands, levels: [("hands_free", 1), ("look_no_hands", 25), ("free_range", 100), ("hands_retired", 500)]),
     ]
 
-    private static let singles = ["first_words", "triple_speed", "honest_baseline", "night_owl", "filibuster", "welcome_back"]
+    private static let singles = ["first_words", "triple_speed", "night_owl", "filibuster", "welcome_back"]
 
     private static func input(_ measure: Measure, _ value: Int) -> AchievementInput {
         var report = StatsReport(
@@ -71,11 +71,11 @@ import Testing
         }
     }
 
-    @Test func eighteenTrophiesAndTheSinglesGoStraightToFull() {
-        #expect(AchievementCatalog.all.count == 54)
-        #expect(Set(AchievementCatalog.all.map(\.id)).count == 54)
-        #expect(Set(AchievementCatalog.all.map(\.name)).count == 54)
-        #expect(Set(AchievementCatalog.all.map(\.trophy)).count == 18)
+    @Test func seventeenTrophiesAndTheSinglesGoStraightToFull() {
+        #expect(AchievementCatalog.all.count == 53)
+        #expect(Set(AchievementCatalog.all.map(\.id)).count == 53)
+        #expect(Set(AchievementCatalog.all.map(\.name)).count == 53)
+        #expect(Set(AchievementCatalog.all.map(\.trophy)).count == 17)
         for id in Self.singles {
             let definition = AchievementCatalog.definition(id: id)
             #expect(definition?.tier == .full && definition?.trophy == id, "\(id)")
@@ -193,7 +193,7 @@ import Testing
         let trophies = AchievementEngine.trophies(AchievementEngine.shelf(statuses, store: store))
         let words = trophies.first { $0.id == "words" }
         #expect(words?.level.id == "six_figures" && words?.next?.id == "seven_figures")
-        #expect(trophies.count == 18 && trophies.filter(\.isEarned).count == 1)
+        #expect(trophies.count == 17 && trophies.filter(\.isEarned).count == 1)
         let takes = trophies.first { $0.id == "takes" }
         #expect(takes?.level.id == "hundred_takes" && takes?.next == nil && takes?.isEarned == false)
     }

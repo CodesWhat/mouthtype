@@ -29,7 +29,7 @@ Tests live in `Tests/` as `MouthtypeCoreTests`, `FnRemapKitTests`, `MouthtypeMac
 8. **Insertion.** `TextInserter` writes the text to the pasteboard, posts Cmd+V to the target process, then restores the user's clipboard. It snapshots the focused element over Accessibility at start and again before delivery, refuses secure fields, pastes at the focus present at delivery (and skips automatic Return if focus moved since the take started or the starting field was unknown), and verifies the paste by re-reading the field. Text it can't place stays recoverable.
 9. **Record.** `TranscriptStore` logs the take, timings, edits and status. A take discarded for a detected secure field keeps no transcript, timings, edits, search entry or audio (`scrubSecureTake`). Other audio is kept per the [retention policy](AUDIO-RETENTION.md). After a crash, recovery lists audio with no history row too and recovers it in the take's own language (`DictationRecovery`).
 
-File transcription (`MouthtypeMac/FileTranscription/`) reuses the same engine and cleanup on a decoded audio file and returns text for Copy or Save. See [FILE-TRANSCRIPTION.md](FILE-TRANSCRIPTION.md).
+File transcription (`MouthtypeMac/FileTranscription/`) reuses the same speech engine on a decoded file and returns the raw transcript for Copy or Save. See [FILE-TRANSCRIPTION.md](FILE-TRANSCRIPTION.md).
 
 ## Models: download and cache
 
@@ -67,6 +67,7 @@ The Linux client under `tools/` is experimental, source-only and Python, not a b
 | Boundary | Where | What crosses it |
 | --- | --- | --- |
 | Microphone | `NSMicrophoneUsageDescription` and the `com.apple.security.device.audio-input` entitlement. `AudioCapture` | Audio is captured only while recording and stays on the Mac. With Keep Bluetooth mic ready on, the input stays open for a while after a take and macOS shows the microphone indicator, but no audio is read. |
+| System audio | `NSAudioCaptureUsageDescription`. `CoreAudioTapSource` | What the Mac plays is captured only while a meeting records, mixed with the microphone, written to `meetings/audio/` and kept on the Mac. Its transcript and notes are kept in `meetings/text/`. |
 | Accessibility | `AccessibilityAccess`, `FocusSnapshot`, `EditorAccessibility` | Needed for the event tap, for posting Cmd+V and for reading the focused field, so insertion can refuse secure fields and skip automatic Return after a focus move. Editor hints are off by default. Optional: without it a take is left on the clipboard. |
 | Clipboard and synthetic keys | `TextInserter` | The pasteboard is borrowed to carry the text and restored afterward. Cmd+V is posted to the target app. |
 | Network | Model downloads (Hugging Face) and Sparkle (`mouthtype.app`) | Model files in, update feed and archives in. Dictation text and audio aren't sent anywhere by the app's cleanup path, and the app has no telemetry code. The optional local API listens on 127.0.0.1 only, and a script or MCP client you choose can send transcripts elsewhere. Models are commit-pinned but not hash-checked beyond what each library does. The exception is the Whisper tokenizer files, which are pinned and checked against SHA-256 digests (`ModelPins.TokenizerPin`). |

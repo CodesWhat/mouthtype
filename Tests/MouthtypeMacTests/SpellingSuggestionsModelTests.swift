@@ -160,6 +160,46 @@ import Testing
         #expect(model.undo == nil)
     }
 
+    @Test func aSuggestionKeptOutByAnotherProgramAddsNothingAndStays() async throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try seed(f.store)
+        let model = model(f)
+        await model.reload()
+        let suggestion = try #require(model.suggestions.first { $0.written == "Siobhan" && $0.kind == .misheardVariant })
+        let held = try HeldLock(f.dir)
+        model.add(suggestion)
+        held.release()
+        #expect(model.error == "Another program is changing your library. Try again.")
+        #expect(model.suggestions.contains(suggestion) && model.undo == nil)
+        #expect(try f.vocabulary.allRules().map(\.heard) == ["shivon", "win"])
+        model.add(suggestion)
+        #expect(model.error == nil && !model.suggestions.contains(suggestion))
+        #expect(try f.vocabulary.allRules().contains(DictionaryRule(heard: "shaban", written: "Siobhan")))
+    }
+
+    /// The wait for the lock takes longer than there was left to press Undo in.
+    @Test func anUndoKeptOutByAnotherProgramStaysUpToTryAgain() async throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try seed(f.store)
+        let model = model(f)
+        model.undoDuration = .seconds(1)
+        await model.reload()
+        model.add(try #require(model.suggestions.first { $0.written == "Siobhan" && $0.kind == .misheardVariant }))
+        // Long enough for the timer to have started.
+        try await Task.sleep(for: .milliseconds(50))
+        let held = try HeldLock(f.dir)
+        model.undoLast()
+        held.release()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.error == "Another program is changing your library. Try again.")
+        #expect(model.undo != nil)
+        model.undoLast()
+        #expect(model.undo == nil)
+        #expect(try f.vocabulary.allRules().map(\.heard) == ["shivon", "win"])
+    }
+
     @Test func removeDeletesTheHazardRuleAndUndoRestoresIt() async throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }

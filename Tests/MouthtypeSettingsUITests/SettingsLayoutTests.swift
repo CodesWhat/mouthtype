@@ -50,29 +50,11 @@ import MouthtypeCore
 
     // MARK: Sidebar
 
-    @Test func sidebarListsSixPagesAndTheSettingsModalHasFourBeforeAdvanced() {
+    @Test func sidebarListsSixPagesAndTheSettingsModalIncludesAdvanced() {
         #expect(SettingsPage.allCases.map(\.title) == ["Home", "Stats", "Dictionary", "Transforms", "Style", "Appearance"])
-        #expect(SettingsModalPage.visible(advanced: false).map(\.title) == ["General", "Microphone", "Mac", "Health"])
-        #expect(SettingsModalPage.visible(advanced: true).map(\.title) == ["General", "Microphone", "Mac", "Health", "Advanced"])
+        #expect(SettingsModalPage.allCases.map(\.title) == ["General", "Microphone", "Mac", "Health", "Advanced"])
         #expect(SettingsPage.allCases.map(\.symbol) == ["house", "chart.bar", "book.closed", "wand.and.stars", "textformat", "capsule"])
         #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart", "slider.horizontal.3"])
-    }
-
-    @Test func advancedSwitchPersistsAndAddsThePage() throws {
-        let name = TestDefaults.name("SettingsAdvanced")
-        let defaults = try #require(TestDefaults.suite(name))
-        let model = SettingsModel(defaults: defaults)
-        #expect(!model.advancedOptions)
-        model.openSettings(.advanced)
-        #expect(model.settingsOpen && model.modalPage == .general, "Advanced is unavailable while its switch is off")
-        model.setAdvancedOptions(true)
-        model.selectModal(.advanced)
-        #expect(model.modalPage == .advanced)
-        #expect(SettingsModel(defaults: defaults).advancedOptions)
-        model.setAdvancedOptions(false)
-        #expect(model.modalPage == .general && !SettingsModel(defaults: defaults).advancedOptions)
-        model.closeSettings()
-        #expect(!model.settingsOpen)
     }
 
     @Test func nestedEditorsAttachToTheTopmostSheet() throws {
@@ -254,8 +236,7 @@ import MouthtypeCore
         model.page = .style
         let (page, _) = SettingsRender.host(model: model, actions: actions(), dark: false, size: SettingsTheme.minimumSize)
         #expect(textsAreUntruncated(in: page).isEmpty, "Style: \(textsAreUntruncated(in: page))")
-        for modalPage in SettingsModalPage.visible(advanced: true) {
-            model.setAdvancedOptions(true)
+        for modalPage in SettingsModalPage.allCases {
             model.modalPage = modalPage
             let (view, _) = SettingsRender.hostModal(model: model, actions: actions(), dark: false)
             #expect(textsAreUntruncated(in: view).isEmpty, "\(modalPage.title): \(textsAreUntruncated(in: view))")
@@ -300,9 +281,9 @@ import MouthtypeCore
         let titles = [
             "Microphone", "Shortcut", "Recording behavior", "Cleanup", "Quiet other audio", "Live words",
             "Recording sounds", "Launch at login", "Updates", "Remove fillers", "Spoken commands and lists", "Format numbers", "Learn from my corrections",
-            "Lowercase sentence starts", "Drop the final period", "Edit dictionary file…", "Pill style", "Pill size",
-            "Text font", "Choose Font…", "Override individual fonts", "Keep completed recordings",
-            "Completed audio size limit", "Download…", "Check for Updates…", "Set Up Mouthtype…", "Transcribe a file…",
+            "Edit dictionary file…", "Pill style", "Pill size",
+            "Text font", "Choose font…", "Override individual fonts", "Keep recordings for",
+            "Recording size limit", "Download…", "Check for updates…", "Set up Mouthtype…", "Transcribe a file…",
         ]
         for title in titles { #expect(source.contains("\"\(title)\""), "missing \(title)") }
     }

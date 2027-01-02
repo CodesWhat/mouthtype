@@ -78,7 +78,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
     }
     var updateInstallHold: UpdateInstallHold {
-        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+        UpdateInstallHold(
+            waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0,
+            meeting: meeting.map { $0.phase != .idle } == true,
+            unsavedNames: fileTranscriptionQueue.hasUnsavedNames)
     }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
@@ -163,47 +166,101 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.builtSettingsWindow?.model.home.refreshRecoverability()
         },
         makeSpeakerDiarizer: { [weak self] in self?.speakerDiarizer },
+        notesModel: cleanerHost,
+        meetingStore: { [weak self] in self?.meeting?.textStore },
         copy: { SystemClipboard().write($0) })
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(queue: fileTranscriptionQueue)
+    /// Set at launch. Tests attach their own.
+    private(set) var meeting: MeetingController?
+    private var meetingSection: MeetingMenuSection?
+
+    /// Wires a meeting to the app. Tests replace what would ask, or put something on screen, after this.
+    func attach(_ meeting: MeetingController) {
+        meeting.mayStart = { [weak self] in
+            guard let self else { return false }
+            return !self.isTerminating && !self.historyClearing && !self.appUpdater.blocksNewWork
+        }
+        meeting.confirm = { MeetingConsent.ask(historyPaused: $0) }
+        meeting.historyPaused = { HistoryPauseSetting.isPaused() }
+        meeting.requestMicrophone = { await MicrophoneAccess.requestIfUndetermined() }
+        meeting.startFailed = { detail in
+            // Its own run-loop turn, so the alert doesn't hold up the main queue from inside a task.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn\u{2019}t start recording"
+                    alert.informativeText = detail
+                    alert.addButton(withTitle: "OK")
+                    NSApp.activate()
+                    alert.runModal()
+                }
+            }
+        }
+        meeting.list = { [weak self] url, note, historyPaused in
+            self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note, historyPaused: historyPaused)
+            self?.fileTranscriptionQueue.select(url)
+        }
+        meeting.note = { [weak self] note in self?.fileTranscriptionQueue.report(note) }
+        meeting.showTranscripts = { [weak self] in self?.fileTranscriptionWindow.present() }
+        meeting.openFolder = { NSWorkspace.shared.open($0) }
+        meeting.openRecording = { [weak self] url in
+            Task { [weak self] in
+                // Closed while the meeting was being read, the window stays closed.
+                guard await self?.fileTranscriptionQueue.openMeeting(url) == true else { return }
+                self?.showOpenedMeeting()
+            }
+        }
+        meeting.changed = { [weak self] in
+            guard let self else { return }
+            self.meetingSection?.refresh()
+            self.menuBar?.relayout()
+            self.refreshStatusIcon()
+            self.appUpdater.refreshActivity()
+        }
+        self.meeting = meeting
+    }
+
     /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
     private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
-    /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
-    /// (`SettingsModel.init` alone is ~100 ms) stay out of the path to the menu bar item.
-    lazy var settingsWindow: SettingsWindow = wiredSettingsWindow(
+    /// Built on first use: the first time the window is presented, or at the end of launch when iCloud sync is on. Launch with
+    /// sync off never touches it, so it (`SettingsModel.init` alone is ~100 ms) stays out of the path to the menu bar item.
+    lazy var settingsModel: SettingsModel = wiredSettingsModel(
+        SettingsModel(
+            onCleanupChanged: { [weak self] in
+                self?.cleanerHost.levelChanged(); self?.refreshDiagnosticModels()
+            },
+            onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
+            onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
+            onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
+            onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
+            isRecording: { [weak self] in self?.dictation?.phase == .recording },
+            isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
+            isEditingSelection: { [weak self] in
+                self?.builtVoiceEditModel?.phase.isActive == true || self?.builtVoiceEditWindow?.window?.isVisible == true
+                    || self?.selectionCleanupModel.hasPreview == true
+            },
+            playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
+            dictationHook: dictationHook,
+            onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
+            onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
+            onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
+            onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
+            onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
+            onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
+            onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+            translationAvailability: .apple,
+            missingTranslationSources: missingTranslationSources,
+            onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+            spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
+            customTransforms: CustomTransformEditor(store: customTransformStore),
+            openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }))
+    lazy var settingsWindow: SettingsWindow = builtWindow(
         SettingsWindow(
-            model: SettingsModel(
-                onCleanupChanged: { [weak self] in
-                    self?.cleanerHost.levelChanged(); self?.refreshDiagnosticModels()
-                },
-                onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
-                onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
-                onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
-                onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
-                isRecording: { [weak self] in self?.dictation?.phase == .recording },
-                isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
-                isEditingSelection: { [weak self] in
-                    self?.builtVoiceEditModel?.phase.isActive == true || self?.builtVoiceEditWindow?.window?.isVisible == true
-                        || self?.selectionCleanupModel.hasPreview == true
-                },
-                playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
-                dictationHook: dictationHook,
-                onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
-                onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
-                onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
-                onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
-                onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
-                onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
-                onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
-                translationAvailability: .apple,
-                missingTranslationSources: missingTranslationSources,
-                onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
-                spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
-                customTransforms: CustomTransformEditor(store: customTransformStore),
-                openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
+            model: settingsModel,
             actions: SettingsActions(
                 openSetup: { [weak self] in self?.showSetup(welcome: true) }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
                 cleaner: cleanerHost,
@@ -215,24 +272,69 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 openKeyboardSettings: { NSWorkspace.shared.open(GlobeKeyCheck.settingsURL) },
                 editDictionary: { [weak self] in self?.editDictionary() },
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
-                chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
+                chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater, sync: syncSettings())))
     var settingsWindowBuilt = false
+    private(set) var settingsModelBuilt = false
     var settingsStore: TranscriptStore?
     var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
     private var builtSettingsWindow: SettingsWindow? { settingsWindowBuilt ? settingsWindow : nil }
 
-    /// Hands the store and the recovery hooks to the models the first time the window exists.
-    private func wiredSettingsWindow(_ window: SettingsWindow) -> SettingsWindow {
-        wireSettingsModels(window.model)
+    /// Hands the store and the recovery hooks to the models the first time they exist.
+    private func wiredSettingsModel(_ model: SettingsModel) -> SettingsModel {
+        wireSettingsModels(model)
+        settingsModelBuilt = true
+        return model
+    }
+
+    private func builtWindow(_ window: SettingsWindow) -> SettingsWindow {
         settingsWindowBuilt = true
         return window
+    }
+
+    private lazy var syncOwner: SyncOwner = remember(
+        \.builtSyncOwner,
+        SyncOwner(
+            folder: dictionary.url.deletingLastPathComponent(), stores: [dictionary, phrases, customTransformStore],
+            makeStore: { CloudKitStore.make() }, hardwareID: SyncOwner.hardwareID,
+            settings: { [unowned self] in settingsModel },
+            isFileQueueBusy: { [weak self] in self?.fileTranscriptionQueue.isBusy == true },
+            librariesChanged: { [weak self] in self?.reloadSyncedLibraries($0) }))
+    private var builtSyncOwner: SyncOwner?
+
+    /// Nil in a build without the iCloud entitlement, so Settings shows nothing about sync. Building it turns nothing on.
+    func syncSettings(isEntitled: Bool = CloudKitStore.isEntitled) -> SyncSettings? {
+        isEntitled ? SyncSettings(owner: syncOwner) : nil
+    }
+
+    /// Not in a smoke, self-test or probe run.
+    private func startSync() {
+        let arguments = CommandLine.arguments
+        guard !UISmoke.isEnabled(), CaptureSelfTest.seconds(in: arguments) == nil, InputProbe.mode(in: arguments) == nil else { return }
+        SyncOwner.moveReadMark(in: .standard)
+        if SyncPreference.isOn(.standard) { syncOwner.start() }
+    }
+
+    /// What an import reloads. Each reload keeps a draft that's been typed in.
+    func reloadSyncedLibraries(_ kinds: Set<SyncKind>) {
+        let model = settingsModel
+        if kinds.contains(.spelling) {
+            model.spellings?.reload()
+            model.spellings?.onLibraryChanged()
+            refreshVocabularyBias()
+        }
+        if kinds.contains(.phrase) { model.phrases?.reload() }
+        if kinds.contains(.transform) {
+            model.customTransforms?.reload()
+            model.customTransforms?.onChanged()
+        }
     }
 
     /// Safe to repeat: completeLaunch runs it again for a window something built before the store and recovery existed.
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
         model.home.archive = settingsArchive
+        if model.home.screen == nil { model.home.screen = ScreenInterruptionObserver() }
         model.home.isInserting = { [weak self] id in self?.dictation?.isInserting(id) == true }
         model.home.beforeDelete = { [weak self] id in self?.dictation?.discardPending(for: id) }
         model.home.deleteFailed = { [weak self] id in self?.dictation?.restoreDiscarded(id) }
@@ -245,6 +347,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
                 && !self.isTerminating && !self.historyImporting
         }
+        model.home.meetingStore = meeting?.textStore
+        model.home.meetingRecovery = { [weak self] in await self?.meeting?.leftovers?.value }
+        model.home.meetingInProgress = { [weak self] in self?.meeting.map { $0.phase != .idle } == true }
+        model.onHistoryPaused = { [weak self] in
+            self?.meeting?.historyDidPause()
+            self?.fileTranscriptionQueue.historyDidPause()
+        }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
         model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }
         model.historyImport.blocker = { [weak self] in
@@ -255,6 +364,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 terminating: self.isTerminating)
         }
         model.home.afterClear = { [weak self] in
+            self?.fileTranscriptionQueue.clearMeetings()
             self?.recovery?.forgetOffer()
             // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
             self?.dictation?.discardHistoryState()
@@ -308,13 +418,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Re-wires a settings window built early, then replays what arrived during launch. A quit that arrived meanwhile runs after the replay.
     func finishLaunch() {
-        if settingsWindowBuilt { wireSettingsModels(settingsWindow.model) }
+        if settingsWindowBuilt { wireSettingsModels(settingsWindow.model) } else if settingsModelBuilt { wireSettingsModels(settingsModel) }
         launchComplete = true
         // The smoke test waits on this marker: the history store is open and the menu, pill and URL handling exist.
         if UISmoke.isEnabled() { menuBar?.markReadyForUISmoke() }
         let pending = pendingOpenURLs
         pendingOpenURLs = []
         for event in pending { handleOpen(event.urls, sender: event.sender) }
+        startSync()
         resumeDeferredQuit()
     }
 
@@ -386,6 +497,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
+    /// Brings up the window on a meeting picked from the menu. Tests replace it.
+    lazy var showOpenedMeeting: @MainActor () -> Void = { [weak self] in self?.fileTranscriptionWindow.present() }
     /// Asks about the unsaved transcripts and unfinished files a quit would lose. Shows the list first, as the draft question
     /// shows its page. Tests replace it.
     lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in
@@ -625,6 +738,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         purgeAudio(archive: archive, store: store)
         scheduleSearchIndexCheck(store: store)
 
+        // Its own observer, as the recorder takes over the one handler.
+        let meetingScreen = ScreenInterruptionObserver()
+        let meetingArchive = MeetingRecorder.archive(supportDirectory: TranscriptStore.defaultURL().deletingLastPathComponent())
+        let meetingRecorder = MeetingRecorder(source: CoreAudioTapSource(), screen: meetingScreen, archive: meetingArchive)
+        let meeting = MeetingController(recorder: meetingRecorder, screen: meetingScreen, archive: meetingArchive)
+        attach(meeting)
+        meeting.finishLeftovers()
+
         let level = micCapture.capture
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(
@@ -678,6 +799,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, archive: archive, pipeline: pipeline, cards: presenter, pill: pill, clock: SystemDictationClock(),
                 launchedAt: launchedAt
             )
+            // Not behind the speech model like the offer: with one that won't load, this would never run.
+            Task { [recovery] in await recovery?.scrubSecureTakes() }
         }
         draftOffer = DraftOffer(recovery: .standard, cards: presenter)
         let ledger = CorrectionLedger()
@@ -752,6 +875,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(
             section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
+        let meetingSection = MeetingMenuSection(meeting: meeting)
+        self.meetingSection = meetingSection
+        menuBar.add(section: meetingSection, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
@@ -803,20 +929,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     event, recording: dictation?.phase == .recording, fromMouse: self.hotkeyService?.pressFromMouse == true)
             else { return false }
             // A lock taken here has no take to end it.
-            if case .locked = event { self.hotkeyService?.releaseLock() }
+            if case let .locked(start, _) = event { self.hotkeyService?.releaseLock(startedAt: start) }
             return true
         }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
         dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
         dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
-        dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
+        dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock(startedAt: $0) }
         dictation.copyOnly = { [weak self] in self?.diagnostics.copyOnly == true }
         diagnostics.onCopyOnlyChange = { [weak self] in
             guard let self else { return }
             systemSection.update(accessibilityGranted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly)
         }
         dictation.onTakeEnded = { [weak self] in self?.hotkeyService?.takeEnded(startedAt: $0) }
-        dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
+        dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording(startedAt: $0) }
         menuBar.onStartDictation = { [weak dictation] in dictation?.enqueueAutomation(.toggle) }
         menuBar.onStopDictation = { [weak dictation] in dictation?.stopHandsFree() }
         menuBar.onCancelDictation = { [weak dictation] in
@@ -880,7 +1006,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             if UISmoke.handle(url, dictate: { [weak self] in self?.smokeDictate() }) != .notSmoke { continue }
             switch router.handle(url, sender: sender) {
             case .disabled:
-                showNotice(PillMessage("Automation is off", detail: "See the automation docs"), duration: 3)
+                showNotice(Self.automationOffNotice, duration: 5) { NSWorkspace.shared.open(Self.automationGuideURL) }
             case .refusedFromBrowser:
                 showNotice(PillMessage("Ignored from a browser", detail: "Open this link from another app"), duration: 3)
             case .performed, .rejected:
@@ -889,9 +1015,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A line on the pill that never takes a live recording's place.
-    private func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5) {
-        if let dictation { dictation.showNotice(message, duration: duration) } else { pill?.showMessage(message, duration: duration) }
+    static let automationOffNotice = PillMessage("Automation is off", detail: "Click to see how to turn it on")
+    static let automationGuideURL = URL(string: "https://docs.mouthtype.app/automation/")!
+
+    /// A line on the pill that never takes a live recording's place. With `onClick`, a click on the line runs it.
+    private func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5, onClick: (@MainActor () -> Void)? = nil) {
+        if let dictation {
+            dictation.showNotice(message, duration: duration, onClick: onClick)
+        } else if let onClick {
+            pill?.showClickableMessage(message, duration: duration, onClick: onClick)
+        } else {
+            pill?.showMessage(message, duration: duration)
+        }
     }
 
     /// One dictation through the normal controller: a start, then a stop queued behind it.
@@ -935,6 +1070,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openFromDockMenu() { settingsWindow.present(page: .home) }
 
     public func applicationDidBecomeActive(_ notification: Notification) {
+        builtSyncOwner?.trigger()
         guard menuBar != nil else { return }
         refreshDiagnostics()
         guard !micCapture.preparation.isPreparing else { return }
@@ -1010,9 +1146,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let named = fileTranscriptionQueue.quitLosses
         guard named != FileTranscriptionQueue.QuitLosses() else { return true }
         guard confirmQuitWithFiles(named) else { return false }
-        // Files keep finishing under the question. A transcript it didn't count is asked about, once.
+        // Files keep finishing under the question. A transcript or typed names it didn't count are asked about, once.
         let now = fileTranscriptionQueue.quitLosses
-        return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
+        return now.unsaved <= named.unsaved && (named.unsavedNames || !now.unsavedNames) || confirmQuitWithFiles(now)
     }
 
     static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
@@ -1022,6 +1158,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        // First, so the meeting is on disk before anything else is torn down.
+        meeting?.stopForQuit()
+        // A meeting's text still on its way to disk, after a signal or Quit over the warning.
+        meeting?.textStore.flush()
+        builtSyncOwner?.quit()
         dictationHook.quit()
         // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
         micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
@@ -1221,7 +1362,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func editPhrasesFile() {
         guard FileManager.default.fileExists(atPath: phrases.url.path) else {
-            diagnostics.phrasesError = "The phrase file no longer exists. Open Phrases to save a new file."
+            diagnostics.phrasesError = "The phrases file is gone. Add a phrase on the Transforms page to make a new one."
             return
         }
         if !NSWorkspace.shared.open(phrases.url) { diagnostics.phrasesError = "The phrase file could not be opened." }
@@ -1240,7 +1381,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             StatusIcon.resolve(
                 phase: dictation.phase, engineFailed: engineFailed,
                 microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted,
-                inputListening: diagnostics.hotkeyHealth == .listening
+                inputListening: diagnostics.hotkeyHealth == .listening, meetingRecording: meeting?.phase == .recording
             ))
     }
 
@@ -1463,10 +1604,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard shortcutSheet == nil else { return InputChange(error: "Finish changing the shortcut before changing recording behavior.") }
         guard let service = hotkeyService else { return InputChange() }
         let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? (inputTrusted() ? remapCoordinator.initialSource() : .fnFlag)
-        var carried = false
+        var carried: UInt64?
         do {
             let cancelledTake = try service.switchRecordingMode(mode, source: source)
-            carried = service.holdsLockedTake
+            carried = service.lockedTakeStart
             // Without the grant a running listener has already restarted, and a stopped one has nothing to start.
             if inputTrusted() { try service.start() }
             inputStarted = service.isRunning
@@ -1477,7 +1618,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             // The stopped service can restore the saved behavior without installing taps.
             _ = try? service.switchRecordingMode(RecordingModePreference.current())
             // The take is still recording, and stopping the listener dropped its lock.
-            if carried { service.adoptLockedRecording() }
+            if let carried { service.adoptLockedRecording(startedAt: carried) }
             remapCoordinator.deactivate()
             refreshGlobeCheck()
             return InputChange(

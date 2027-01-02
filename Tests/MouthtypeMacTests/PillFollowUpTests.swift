@@ -119,10 +119,13 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
 }
 
 @Suite struct MarqueeReduceMotionTests {
-    @Test func reduceMotionHoldsThenJumpsToTheEnd() {
-        #expect(Marquee.offset(distance: 90, at: 0.3, reduceMotion: true) == 0)
-        #expect(Marquee.offset(distance: 90, at: Marquee.hold + 0.01, reduceMotion: true) == -90)
-        #expect(Marquee.duration(distance: 90, reduceMotion: true) == 2 * Marquee.hold)
-        #expect(Marquee.offset(distance: 90, at: Marquee.hold + 1) == -30)
+    @Test func reduceMotionStepsThroughInPagesAndHoldsEach() {
+        // 90 points past a 50 point window: pages 40 apart, and the last one flush with the end.
+        let offsets = [0.3, Marquee.pageHold + 0.01, 2 * Marquee.pageHold + 0.01, 3 * Marquee.pageHold + 0.01, 100].map {
+            Marquee.offset(distance: 90, window: 50, at: $0, reduceMotion: true)
+        }
+        #expect(offsets == [0, -40, -80, -90, -90])
+        #expect(Marquee.duration(distance: 90, window: 50, reduceMotion: true) == 4 * Marquee.pageHold)
+        #expect(Marquee.offset(distance: 90, window: 50, at: Marquee.hold + 1) == -30)
     }
 }

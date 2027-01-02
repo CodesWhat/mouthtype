@@ -68,16 +68,35 @@ for (const [path, heading] of pages) {
   });
 }
 
+// vite preview serves the home page for unknown paths, so this loads the file Vercel serves for them.
+for (const width of [1440, 320]) {
+  test(`the 404 page links to the home page and docs at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/404.html");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found.");
+    const main = page.locator("main");
+    await expect(main.getByRole("link", { name: "Go to the home page" })).toHaveAttribute("href", "/");
+    await expect(main.getByRole("link", { name: "Read the documentation" })).toHaveAttribute(
+      "href",
+      "https://docs.mouthtype.app/",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 test("start describes the current release features", async ({ page }) => {
   await page.goto("/start/");
-  await expect(page.locator("main")).toContainText("0.14.0");
+  await expect(page.locator("main")).toContainText("0.15.0");
   await expect(page.locator("#install")).toContainText("Download");
   await expect(page.locator("#permissions")).toContainText("Microphone");
   await expect(page.locator("#permissions")).toContainText("Accessibility");
   await expect(page.locator("#first-take")).toContainText("release");
   await expect(page.locator("#your-build")).toContainText("Settings");
-  await expect(page.locator("#your-build")).toContainText("Transcribe Audio File…");
-  await expect(page.locator("#your-build")).toContainText("Live words");
+  await expect(page.locator("#your-build")).toContainText("Record Meeting…");
+  await expect(page.locator("#your-build")).toContainText("Filter saved takes");
+  await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/meeting-recording/"]')).toBeVisible();
+  await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/reference/settings/#icloud-sync"]')).toBeVisible();
+  await expect(page.locator('#your-build a[href="https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md"]')).toBeVisible();
   await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/transcribe-audio-files/"]')).toBeVisible();
   await page.getByRole("link", { name: "If something gets stuck" }).click();
   await expect(page.locator("#help")).toBeInViewport();
@@ -95,12 +114,8 @@ test("start links into the docs site and the old /docs/ page redirects there", a
     `${docs}/`,
   );
   for (const [name, href] of [
-    ["app and website tone rules", `${docs}/cleanup-and-style/`],
-    ["microphone priorities", `${docs}/dictating/#choose-a-microphone`],
     ["file transcription guide", `${docs}/transcribe-audio-files/`],
-    ["saved audio", `${docs}/privacy-and-data/`],
     ["Check for Updates…", `${docs}/getting-started/install-notes/#updates`],
-    ["Linux source testing", `${docs}/linux/`],
   ]) {
     await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveAttribute(
       "href",
@@ -305,3 +320,20 @@ test("support links add no third-party images or scripts", async ({ page }) => {
     expect(await page.locator("script[src^='http'], img[src^='http']").count(), path).toBe(0);
   }
 });
+
+for (const path of footerPaths) {
+  test(`${path} footer says what analytics records and fits a phone and a desktop`, async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      const note = page.locator("footer .analytics-note");
+      await expect(note).toBeVisible();
+      await expect(note).toContainText("This site uses cookieless PostHog analytics");
+      await expect(note).toContainText("Do Not Track or Global Privacy Control");
+      await expect(note).toContainText("PostHog hashes your IP address");
+      const box = await note.boundingBox();
+      expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
+    }
+  });
+}

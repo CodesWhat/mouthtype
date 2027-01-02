@@ -11,7 +11,7 @@ Natural speech in, clean text out.
 </div>
 
 <p align="center">
-  <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/version-0.14.0-2ea44f" alt="Version 0.14.0"></a>
+  <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/version-0.15.0-2ea44f" alt="Version 0.15.0"></a>
   <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 26 or later"></a>
   <a href="https://mouthtype.app/download"><img src="https://img.shields.io/badge/Apple_Silicon-arm64-000000?logo=apple&amp;logoColor=white" alt="Apple Silicon"></a>
   <a href="https://github.com/CodesWhat/mouthtype/releases"><img src="https://img.shields.io/github/v/release/CodesWhat/mouthtype" alt="Latest release"></a>
@@ -25,26 +25,23 @@ Natural speech in, clean text out.
 
 <hr>
 
-> [!IMPORTANT]
-> **Not verified on a device for 0.14.0:** fresh installation (including the redrawn Setup on macOS 27.3), dictating with Accessibility off in the running app, a screen lock during a take, an hour-long take, a 2 hour file on Whisper, updating while files are queued, the installer window in dark mode, VoiceOver (including voice edit, typing calibration and the trophy shelf and toast), voice edit after its final review fixes, FluidAudio 0.18 on real speech and long takes, the Notch pill style on a notched Mac and external displays, the Test microphone row on a real microphone, dropping a file on Transcribe Audio File, Bluetooth and USB microphones, Send after inserting, type instead of paste, paste with formatting and the spoken send phrase in a live app, the ten newest Beta languages with a fluent speaker, and the Japanese, Hindi and Tamil Beta paths with their 1.6 GB model download. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
-
 <h2 align="center">Contents</h2>
 
 - [Documentation](#documentation)
-- [Quick Start](#quick-start)
+- [Quick start](#quick-start)
 - [Screenshots](#screenshots)
 - [Why Mouthtype](#why-mouthtype)
 - [Features](#features)
-- [Privacy and Permissions](#privacy-and-permissions)
-- [Feature Comparison](#feature-comparison)
+- [Privacy and permissions](#privacy-and-permissions)
+- [Feature comparison](#feature-comparison)
 - [Roadmap](#roadmap)
-- [Build and Contribute](#build-and-contribute)
-- [Experimental Linux Source](#experimental-linux-source)
+- [Build and contribute](#build-and-contribute)
+- [Experimental Linux source](#experimental-linux-source)
 - [Support](#support)
-- [Built With](#built-with)
-- [Community and Support](#community-and-support)
-- [Star History](#star-history)
-- [CodesWhat Ecosystem](#codeswhat-ecosystem)
+- [Built with](#built-with)
+- [Community and support](#community-and-support)
+- [Star history](#star-history)
+- [More Mac apps](#codeswhat-ecosystem)
 - [License](#license)
 
 <hr>
@@ -68,9 +65,9 @@ Natural speech in, clean text out.
 | Saved audio and retention | [docs.mouthtype.app/privacy-and-data/saved-audio](https://docs.mouthtype.app/privacy-and-data/saved-audio/) |
 | Automation (`mouthtype://` and the command-line script) | [docs.mouthtype.app/automation/url-scheme-and-cli](https://docs.mouthtype.app/automation/url-scheme-and-cli/) |
 | Troubleshooting | [docs.mouthtype.app/troubleshooting](https://docs.mouthtype.app/troubleshooting/) |
-| Known limits for 0.14.0 | [docs.mouthtype.app/reference/known-limits](https://docs.mouthtype.app/reference/known-limits/) |
+| Known limits for 0.15.0 | [docs.mouthtype.app/reference/known-limits](https://docs.mouthtype.app/reference/known-limits/) |
 | Release notes | [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt) |
-| Roadmap | See [Roadmap](#roadmap) below |
+| Roadmap | [Release history](#roadmap) |
 | Changelog | [`CHANGELOG.md`](CHANGELOG.md) |
 | Contributing | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Code of conduct | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) |
@@ -84,11 +81,11 @@ Natural speech in, clean text out.
 
 <hr>
 
-<h2 align="center" id="quick-start">Quick Start</h2>
+<h2 align="center" id="quick-start">Quick start</h2>
 
 Mouthtype runs speech recognition and cleanup on your Mac. It puts the result in the text field you're already using, with local history and recovery when delivery fails. No account or transcription subscription is required.
 
-The Mac app is at 0.14.0, a stable release. It supports **Apple Silicon and macOS 26 or later**. The signed app and corresponding release source are at [mouthtype.app/download](https://mouthtype.app/download) and [mouthtype.app/source](https://mouthtype.app/source).
+The Mac app is at 0.15.0, a stable release. It supports **Apple Silicon and macOS 26 or later**. The signed app and corresponding release source are at [mouthtype.app/download](https://mouthtype.app/download) and [mouthtype.app/source](https://mouthtype.app/source).
 
 1. Download the signed, notarized DMG from [mouthtype.app/download](https://mouthtype.app/download).
 2. Open the DMG, drag Mouthtype to Applications and open it.
@@ -141,41 +138,41 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 
 <h2 align="center" id="features">Features</h2>
 
-| | Feature | Description |
-|---|---|---|
-| 🎙️ | **Hold or Hands-Free Dictation** | Hold Fn, double-tap Fn, or use Fn+Space. Recording behavior and shortcuts are configurable. Pause and resume with the pill, or Control+Command+P if your dictation shortcut doesn't use it. Only active recording counts toward the 60-minute limit, or 20 minutes if Whisper is selected or filling in when the take starts. |
-| 🧹 | **Local Cleanup** | Basic formatting works without a cleanup model. Fast (the default level) and Thorough use optional local models and preserve wording. Until the selected model finishes downloading, dictations use Basic. |
-| 🎚️ | **Writing Rules** | Choose Formal, Casual, Very casual or Excited, with per-app and website rules for tone, cleanup level and your own instructions. Optionally switch tone for one take by saying "formal mode", "casual mode" or "very casual mode", or with a shortcut per tone. |
-| 📖 | **Saved Spellings and Phrases** | Keep exact local spelling rules and reusable text, including multiline phrases. Optional Boost saved words favors them while recognizing. |
-| ✍️ | **Transform Selection** | Preview Clean up, Fix grammar, Make shorter, More formal or More casual on text you've selected in another app, then explicitly accept the replacement. Accept only replaces the text if the app, field and selection are unchanged. |
-| 💬 | **Voice editing** | Review a spoken edit before changing selected text. You can also edit your last take or draft in an empty field. Needs Accessibility and the Thorough model. |
-| 📁 | **File Transcription** | Choose or drop audio and video files, several at once, up to 2 hours and 4 GB each, then explicitly copy a transcript or save it as text, SRT or WebVTT. Optionally label who is talking as Speaker 1, Speaker 2 and so on. |
-| 🎤 | **Microphone Selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
-| 🛟 | **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |
-| 🏠 | **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Stats exclude takes Mouthtype discards for a detected password field. |
-| 🗂️ | **History and sending** | Delete several takes at once on Home. In Advanced, set separate one-day or seven-day limits for text and audio, and choose Return, Command–Return or Control–Return to send. |
-| 🎙️ | **Run again** | Right-click a saved recording on Home to try a different tone, cleanup level, language or model. Compare and copy the original and the latest result. |
-| 💊 | **Pill Styles** | A small recording pill in Classic, Hi-Fi, Glass, Matrix, Minimal or Notch, with Light and Dark previews and Small, Standard or Large size. |
-| 🖥️ | **Editor Hints** | Optional. With Boost saved words on, Mouthtype can add up to 40 code names from VS Code, Cursor, Xcode and Terminal to the boost for one take. Nothing is kept after the take. |
-| 🤖 | **Local MCP** | With automation enabled, run `mouthtype mcp` to search saved takes, read the latest saved take, add a spelling or transcribe a file over standard input and output. The client gets the results and may send them elsewhere. |
-| 🤖 | **Automation** | `mouthtype://` URLs and a `mouthtype` script (in the source archive, not the app) can start, stop, toggle, cancel, copy and paste the last take, and open a page. Dictation commands are off until you turn on the automation switch. |
-| 🔄 | **Built-in Updates** | Signed update checks through Sparkle, with optional automatic checking. |
+| Feature | Description |
+|---|---|
+| **Hold or hands-free dictation** | Hold Fn, double-tap Fn, or use Fn+Space. Recording behavior and shortcuts are configurable. Pause and resume with the pill, or Control+Command+P if your dictation shortcut doesn't use it. Only active recording counts toward the 60-minute limit, or 20 minutes if Whisper is selected or filling in when the take starts. |
+| **Local cleanup** | Basic formatting works without a cleanup model. Fast (the default level) and Thorough use optional local models and preserve wording. Until the selected model finishes downloading, dictations use Basic. |
+| **Writing rules** | Choose Formal, Casual, Very casual or Excited, with per-app and website rules for tone, cleanup level and your own instructions. Optionally switch tone for one take by saying "formal mode", "casual mode" or "very casual mode", or with a shortcut per tone. |
+| **Saved spellings and phrases** | Keep exact local spelling rules and reusable text, including multiline phrases. Optional Boost saved words favors them while recognizing. |
+| **Transform selection** | Preview Clean up, Fix grammar, Make shorter, More formal or More casual on text you've selected in another app, then explicitly accept the replacement. Accept only replaces the text if the app, field and selection are unchanged. |
+| **Voice editing** | Review a spoken edit before changing selected text. You can also edit your last take or draft in an empty field. Needs Accessibility and the Thorough model. |
+| **File transcription** | Choose or drop audio and video files, several at once, up to 2 hours and 4 GB each, then explicitly copy a transcript or save it as text, SRT or WebVTT. Optionally label who is talking as Speaker 1, Speaker 2 and so on. |
+| **Microphone selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
+| **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |
+| **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Stats exclude takes Mouthtype discards for a detected password field. |
+| **History and sending** | Delete several takes at once on Home. In Advanced, set separate one-day or seven-day limits for text and audio, and choose Return, Command–Return or Control–Return to send. |
+| **Run again** | Right-click a saved recording on Home to try a different tone, cleanup level, language or model. Compare and copy the original and the latest result. |
+| **Pill styles** | A small recording pill in Classic, Hi-Fi, Glass, Matrix, Minimal or Notch, with Light and Dark previews and Small, Standard or Large size. |
+| **Editor hints** | Optional. With Boost saved words on, Mouthtype can add up to 40 code names from VS Code, Cursor, Xcode and Terminal to the boost for one take. Nothing is kept after the take. |
+| **Local MCP** | With automation enabled, run `mouthtype mcp` to search saved takes, read the latest saved take, add a spelling or transcribe a file over standard input and output. The client gets the results and may send them elsewhere. |
+| **Automation** | `mouthtype://` URLs and a `mouthtype` script (in the source archive, not the app) can start, stop, toggle, cancel, copy and paste the last take, and open a page. Dictation commands are off until you turn on the automation switch. |
+| **Built-in updates** | Signed update checks through Sparkle, with optional automatic checking. |
 
 See [the usage reference](https://docs.mouthtype.app/reference/usage-overview/) for cleanup behavior, delivery limits and current caveats. **Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. Check the destination before retrying an interrupted paste, since some text may already have arrived. Split pastes preserve text. Splitting adds no Return between parts. If the app is on the Send after inserting list, one send shortcut can follow the whole paste. Mouthtype confirms it first, except in terminals. There it can't check that your text landed, so a clipboard manager can make it send too early.
 
 <hr>
 
-<h2 align="center" id="privacy-and-permissions">Privacy and Permissions</h2>
+<h2 align="center" id="privacy-and-permissions">Privacy and permissions</h2>
 
-Audio, transcripts, settings, spellings and phrases are stored on this Mac. A script you choose or an MCP client you connect can receive your transcripts and may send them elsewhere. The default data directory is `~/Library/Application Support/Mouthtype/`. Text history is retained forever unless you set **Keep text for** in Settings → Advanced. Completed audio defaults to 90 days and 2 GB; recovery audio is kept 30 days, then follows the same age and size limit. The local database and recordings aren't encrypted by Mouthtype, so protect the Mac and its backups accordingly.
+Audio, transcripts, settings, spellings and phrases are stored on this Mac. Turning on [iCloud sync](docs/SETTINGS.md#icloud-sync) also copies your spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio and history don't sync. A script you choose or an MCP client you connect can receive your transcripts and may send them elsewhere. The default data directory is `~/Library/Application Support/Mouthtype/`. Text history is retained forever unless you set **Keep text for** in Settings → Advanced. Completed audio defaults to 90 days and 2 GB; recovery audio is kept 30 days, then follows the same age and size limit. The local database and recordings aren't encrypted by Mouthtype, so protect the Mac and its backups accordingly.
 
 Microphone access records a take. Accessibility access handles the Fn key and other keys macOS can't hold for an app, examines the destination and inserts text. Without Accessibility, Mouthtype normally copies your dictation for you to paste with ⌘V. It can't identify password fields in this mode, so don't dictate passwords. Cleanup can read a small amount of nearby text for formatting and spelling hints, excluding secure fields. Phrase rules can explicitly insert the clipboard's text. These are powerful permissions; grant them only to a build you trust.
 
-Model downloads, translation language downloads from Apple, optional update checks, and an icon request to each website you add to a Style list (only to that site or its subdomains) use the network. Dictation and cleanup run locally. The [security policy](SECURITY.md) and [security controls and limits](https://docs.mouthtype.app/reference/security/) describe reporting, distribution integrity and the boundaries of those claims.
+Model downloads, translation language downloads from Apple, optional update checks, iCloud sync if you turn it on, and an icon request to each website you add to a Style list (only to that site or its subdomains) use the network. Dictation and cleanup run locally. The [security policy](SECURITY.md) and [security controls and limits](https://docs.mouthtype.app/reference/security/) describe reporting, distribution integrity and the boundaries of those claims.
 
 <hr>
 
-<h2 align="center" id="feature-comparison">Feature Comparison</h2>
+<h2 align="center" id="feature-comparison">Feature comparison</h2>
 
 <details>
 <summary><strong>How does Mouthtype compare to Apple Dictation and Wispr Flow?</strong></summary>
@@ -214,9 +211,9 @@ Model downloads, translation language downloads from Apple, optional update chec
 <h2 align="center" id="roadmap">Roadmap</h2>
 
 <details>
-<summary><strong>Shipped and planned</strong></summary>
+<summary><strong>Release history</strong></summary>
 
-High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-release detail.
+See [the changelog](CHANGELOG.md) for the full list of changes.
 
 | Version | Theme | Highlights |
 | --- | --- | --- |
@@ -234,17 +231,21 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.12.x** ✅ | Achievements and support | A shelf of 27 trophies, optional achievement toasts and support links; Linux packaging remains experimental source |
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
 | **0.14.x** ✅ | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice, translate dictation, queue longer files and transcribe files from the command line |
-| **0.15** planned | Sync | Optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
-| **0.16** planned | Meetings and history | Capture meeting notes locally from the mic and system audio without a bot, ask about saved takes and mark up a screenshot while dictating |
-| **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 
-**Still open:** fresh-install, VoiceOver, and Bluetooth and USB microphone verification, and wider app-compatibility testing. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
+**New in 0.15.0**
+
+- [Record a meeting](docs/MEETINGS.md) from Mouthtype’s menu. The recording, transcript and speaker names stay on your Mac. Use **Make notes** to write a summary and action items with the local Thorough model.
+- Filter Home by date or type an English question to search for the words in it. See [searching saved takes](docs/USAGE.md#find-an-old-take).
+- Advanced is always visible, and **Show trophies** controls the shelf and notifications. Stats uses your previously saved typing speed or 40 words per minute.
+- [Optional iCloud sync](docs/SETTINGS.md#icloud-sync) is off by default. It copies spellings, phrases, transforms, Style rules and many settings to your private iCloud. Audio, history and automatic sending preferences stay on each Mac.
+
+See [known limits](https://docs.mouthtype.app/reference/known-limits/) for checks still open.
 
 </details>
 
 <hr>
 
-<h2 align="center" id="build-and-contribute">Build and Contribute</h2>
+<h2 align="center" id="build-and-contribute">Build and contribute</h2>
 
 Install Xcode 27 with its Swift toolchain on Apple Silicon and macOS 26 or later. Run `bash scripts/run-app.sh` to build and open a signed app bundle. Without a Developer ID identity, the script uses ad-hoc signing; permission grants and distribution guarantees differ from the released app.
 
@@ -254,7 +255,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for checks, dependency maintenance and t
 
 <hr>
 
-<h2 align="center" id="experimental-linux-source">Experimental Linux Source</h2>
+<h2 align="center" id="experimental-linux-source">Experimental Linux source</h2>
 
 [Download the experimental Linux source](https://mouthtype.app/linux/) for x86_64 Ubuntu 26.04 with GNOME or Arch/Omarchy with Hyprland. [Share what worked](https://github.com/CodesWhat/mouthtype/discussions) or [report a problem](https://github.com/CodesWhat/mouthtype/issues/new?template=bug_report.yml). Include the desktop, microphone and destination app. Keep recordings and personal transcripts private.
 
@@ -270,7 +271,7 @@ Mouthtype is free and open source. If it saves you time, you can support it on [
 
 <div align="center">
 
-<h2 align="center" id="built-with">Built With</h2>
+<h2 align="center" id="built-with">Built with</h2>
 
 [![Swift 6](https://img.shields.io/badge/Swift_6-F05138?logo=swift&logoColor=fff)](https://www.swift.org/)
 [![macOS 26](https://img.shields.io/badge/macOS_26-000?logo=apple&logoColor=fff)](https://developer.apple.com/macos/)
@@ -308,11 +309,11 @@ Licenses for each component are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.
 
 Speech recognition uses NVIDIA's Parakeet models, converted to Core ML by FluidInference. Mouthtype downloads the speech models it needs on first launch. Optional cleanup models download when you request them.
 
-<h2 align="center" id="community-and-support">Community and Support</h2>
+<h2 align="center" id="community-and-support">Community and support</h2>
 
 Open an [issue](https://github.com/CodesWhat/mouthtype/issues) for bugs, or ask in [Discussions](https://github.com/CodesWhat/mouthtype/discussions). Include the app version, macOS version, destination app and reproduction steps; omit personal transcripts and recordings. Report vulnerabilities through [SECURITY.md](SECURITY.md), not in an issue. The [troubleshooting guide](https://docs.mouthtype.app/troubleshooting/) covers the problems you can hit today.
 
-<h2 align="center" id="star-history">Star History</h2>
+<h2 align="center" id="star-history">Star history</h2>
 
 <div align="center">
   <a href="https://www.star-history.com/?repos=codeswhat%2Fmouthtype&type=date&legend=top-left">
@@ -324,17 +325,13 @@ Open an [issue](https://github.com/CodesWhat/mouthtype/issues) for bugs, or ask 
   </a>
 </div>
 
-<h2 align="center" id="codeswhat-ecosystem">CodesWhat Ecosystem</h2>
+<h2 align="center" id="codeswhat-ecosystem">More Mac apps from CodesWhat</h2>
 
 <table>
-  <tr><th>Tool</th><th>Role</th></tr>
-  <tr><td><b>mouthtype</b></td><td>Local dictation for Mac. Hold Fn, speak, release to paste</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/drydock"><b>drydock</b></a></td><td>Container update monitoring, web UI and notification engine</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/portwing"><b>portwing</b></a></td><td>Remote Docker agent, secure socket-level access from Drydock or standalone</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/sockguard"><b>sockguard</b></a></td><td>Docker socket proxy, default-deny allowlist filter protecting the socket</td></tr>
+  <tr><th>App</th><th>What it does</th></tr>
+  <tr><td><a href="https://github.com/CodesWhat/dilated"><b>dilated</b></a></td><td>Keeps your Mac awake from the menu bar</td></tr>
+  <tr><td><a href="https://github.com/CodesWhat/idlescreen"><b>idlescreen</b></a></td><td>ASCII art screen saver with 20 patterns and a live camera mode</td></tr>
 </table>
-
-Mouthtype is the one desktop app here. The other three tools are for Docker hosts and are designed to layer: sockguard filters the socket, portwing exposes it remotely, and drydock monitors and acts on container state.
 
 <h2 align="center" id="license">License</h2>
 

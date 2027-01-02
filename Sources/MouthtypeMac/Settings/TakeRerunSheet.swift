@@ -99,13 +99,13 @@ struct TakeRerunSheet: View {
         .onDisappear { task?.cancel() }
     }
 
-    private func version(_ title: String, text: String, copy: @escaping () -> Void) -> some View {
+    private func version(_ title: String, text: String, copy: @escaping () -> Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).font(DesignFont.sans(13, .semibold))
                 Spacer()
                 Button {
-                    copy(); copied = title
+                    copied = copy() ? title : nil
                 } label: {
                     Image(systemName: copied == title ? "checkmark" : "square.on.square").frame(width: 12)
                 }.buttonStyle(.designSecondary).accessibilityLabel("Copy " + title)

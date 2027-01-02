@@ -88,7 +88,7 @@ import Testing
 
     private func totals(_ store: TranscriptStore) throws -> Totals {
         let snapshot = try store.statsSnapshot(now: now, timeZone: utc)
-        let extras = try store.achievementExtras(calibrated: false)
+        let extras = try store.achievementExtras()
         return Totals(
             stats: try store.stats(now: now, timeZone: utc), snapshot: snapshot, samples: try store.statsSamples(), extras: extras,
             statuses: AchievementEngine.evaluate(AchievementInput(snapshot: snapshot, extras: extras)),

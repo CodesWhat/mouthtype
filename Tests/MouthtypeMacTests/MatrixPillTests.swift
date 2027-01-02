@@ -78,7 +78,7 @@ import Testing
             ) { string, _ in CGFloat(string.count) * 7 * metrics.factor }
         }
         let short = block("Hi")
-        #expect(short.width == 108 && short.height == 30 && short.lines.count == 1)
+        #expect(short.width == 112 && short.height == 30 && short.lines.count == 1)
         let mid = block("Pasted okay now")
         #expect(mid.width == 29 + 105 + 12 && mid.lines.count == 1)
         let long = block("This message is much longer than the pill allows on one line")

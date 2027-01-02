@@ -345,7 +345,9 @@ public struct DictationRecord: Codable, FetchableRecord, Sendable, Equatable {
 /// `word_timings_json`. `TranscriptStore.dictation(id:)` still returns the full `DictationRecord`.
 public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
-    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates, rerun_text, imported_from, translated_to"
+    static let columns =
+        "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates, "
+        + "rerun_text, imported_from, translated_to, local_day"
 
     public var id: String
     public var startedAt: Double
@@ -362,6 +364,7 @@ public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public var rerunText: String? = nil
     public var importedFrom: String? = nil
     public var translatedTo: String? = nil
+    public var localDay: String? = nil
 }
 
 public struct StatsSummary: Equatable, Sendable {

@@ -56,6 +56,11 @@ public struct GestureEngine: Sendable {
         return resolve(processor.processMouseClick(now: now), before: before, now: now)
     }
 
+    /// Drops the remembered tap, so the next press can't pair with it into a double-tap lock.
+    public mutating func forgetLastTap() {
+        processor.forgetLastTap()
+    }
+
     /// Space while the hotkey is held: locks the hold in progress. Nil when no hold is in progress.
     public mutating func lockFromChord() -> GestureEvent? {
         guard processor.lockCurrentHold() else { return nil }

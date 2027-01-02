@@ -55,6 +55,15 @@ final class CorrectionLedger {
         save()
     }
 
+    /// For an offer the user accepted that couldn't be carried out, so it can be made again.
+    func clearCooldown(_ kind: CorrectionKind, heard: String, corrected: String) {
+        let pair = key(kind, heard, corrected)
+        guard let lastOffered = file.pairs[pair]?.lastOffered else { return }
+        // One cooldown ago rather than never, or the next prune would take its declines with it.
+        file.pairs[pair]?.lastOffered = min(lastOffered, now().timeIntervalSince1970 - Self.cooldown)
+        save()
+    }
+
     func recordDecline(_ kind: CorrectionKind, heard: String, corrected: String) {
         file.pairs[key(kind, heard, corrected), default: PairState()].declines += 1
         save()

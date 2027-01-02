@@ -48,7 +48,7 @@ export function startAnalytics(win = window) {
     posthog.capture("$web_vitals", properties, { transport: "sendBeacon", send_instantly: true }),
   );
   installVitalsFlush(win, vitals);
-  posthog.init(POSTHOG_PROJECT_KEY, createPostHogOptions(win.navigator));
+  posthog.init(POSTHOG_PROJECT_KEY, createPostHogOptions(win.navigator, win.location.search));
   posthog.capture("$pageview");
 
   const report = ({ name, value }) => vitals.record(name, value);

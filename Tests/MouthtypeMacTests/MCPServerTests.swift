@@ -92,6 +92,17 @@ import MouthtypeCore
         return texts.joined(separator: "\n")
     }
 
+    /// Home's date menu and plain questions stay on Home: a client still gets every word matched, across all dates.
+    @Test func historySearchHasNoRangeAndKeepsEveryWord() async throws {
+        let id = try store.begin(DictationStart(startedAt: Date(timeIntervalSince1970: 1_600_000_000)))
+        try store.recordInsertion(id, InsertionRecord(finalText: "An old budget note"))
+        try await initialize()
+        let question = try await call("search_history", ["query": "what did I say about the budget"])
+        #expect(question == "No matching takes.")
+        let word = try await call("search_history", ["query": "budget"])
+        #expect(word == "An old budget note")
+    }
+
     @Test func listsAndCallsAllTools() async throws {
         for (index, text) in ["Orchid garden", "Latest take"].enumerated() {
             let id = try store.begin(DictationStart(startedAt: Date(timeIntervalSince1970: 1_790_000_000 + Double(index))))
@@ -115,6 +126,18 @@ import MouthtypeCore
         let transcript = try await call("transcribe_file", ["path": audio.path])
         #expect(transcript.contains("Synthetic transcription"))
         #expect(transcribed.map(\.path) == [audio.path])
+    }
+
+    @Test func addingWhileAnotherProgramHasTheLibrarySaysSo() async throws {
+        try await initialize()
+        try vocabulary.save(heard: "a", written: "A")
+        let held = try HeldLock(vocabulary.url.deletingLastPathComponent())
+        let response = try await request("tools/call", ["name": "add_spelling", "arguments": ["heard": "b", "written": "B"]])
+        held.release()
+        let result = try #require(response["result"] as? Object)
+        #expect(result["isError"] as? Bool == true)
+        #expect((result["content"] as? [Object])?.first?["text"] as? String == "Another program is changing your library. Try again.")
+        #expect(try vocabulary.allRules().map(\.heard) == ["a"])
     }
 
     @Test(arguments: [false, true])

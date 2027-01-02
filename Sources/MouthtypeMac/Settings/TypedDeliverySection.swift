@@ -14,12 +14,12 @@ struct TypedDeliverySection: View {
                 appRow(bundleID)
             }
             SettingsRow(.typedApps) { addButton }
-            if let error = model.typedDeliveryError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.typedDeliveryError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseTypedDeliveryApplication).buttonStyle(.settings).fixedSize()
+        Button("Add app…", action: model.chooseTypedDeliveryApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that gets typed text instead of a paste").accessibilityIdentifier("settings-typed-delivery-add")
     }
 

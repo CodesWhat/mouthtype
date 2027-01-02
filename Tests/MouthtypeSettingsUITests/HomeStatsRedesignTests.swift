@@ -50,41 +50,32 @@ import Testing
         return shades.count > 1
     }
 
-    // The trailing padding is 10 and Copy is 30 wide; Recover and Play sit to its left.
-    private let copyColumn: ClosedRange<CGFloat> = 12...38
-    private let playAndRecover: ClosedRange<CGFloat> = 44...180
-
-    @Test func transcriptNeverMovesAndCopyAlwaysShows() throws {
+    @Test func transcriptNeverMovesAndCopyAndActionsAlwaysShow() throws {
         FontRegistry.registerBundledFonts()
         let model = HomeLogModel(observing: false)
         var idle = HomeTakeRow(take: take(), model: model)
         idle.forcedHover = false
         var hovered = idle
         hovered.forcedHover = true
-        var focused = idle
-        focused.forcedFocus = .play
 
-        let atRest = try layout(idle), underPointer = try layout(hovered), withFocus = try layout(focused)
+        let atRest = try layout(idle), underPointer = try layout(hovered)
         #expect(!atRest.text.isNull && atRest.text.width > 300)
-        #expect(underPointer.text == atRest.text && withFocus.text == atRest.text)
-        #expect(underPointer.height == atRest.height && withFocus.height == atRest.height)
+        #expect(underPointer.text == atRest.text)
+        #expect(underPointer.height == atRest.height)
 
-        for shown in [atRest, underPointer, withFocus] { #expect(draws(shown.bitmap, fromRight: copyColumn), "Copy is always drawn") }
-        #expect(!draws(atRest.bitmap, fromRight: playAndRecover), "Play and Recover wait for hover or focus")
-        #expect(draws(underPointer.bitmap, fromRight: playAndRecover))
-        #expect(draws(withFocus.bitmap, fromRight: playAndRecover))
+        for shown in [atRest, underPointer] {
+            #expect(draws(shown.bitmap, fromRight: 12...38), "Copy is always drawn")
+            #expect(draws(shown.bitmap, fromRight: 44...68), "The action menu is always drawn")
+        }
     }
 
-    @Test func recoverStaysShownWhenThereIsNoTranscriptAndPlayingKeepsStopShown() throws {
+    @Test func recoverStaysShownWhenThereIsNoTranscript() throws {
         FontRegistry.registerBundledFonts()
         let model = HomeLogModel(observing: false)
         model.audioPlayer = SilentPlayer()
         var lost = HomeTakeRow(take: take(text: nil), model: model)
         lost.forcedHover = false
-        #expect(draws(try layout(lost).bitmap, fromRight: playAndRecover))
-        #expect(HomeTakeRow.revealsActions(hovering: false, focused: nil, playing: true))
-        #expect(HomeTakeRow.revealsActions(hovering: false, focused: .recover, playing: false))
-        #expect(!HomeTakeRow.revealsActions(hovering: false, focused: nil, playing: false))
+        #expect(draws(try layout(lost).bitmap, fromRight: 45...95))
     }
 
     @Test func runAgainNeedsFinishedAudioOrAnEarlierRun() {
@@ -102,6 +93,30 @@ import Testing
         #expect(HomeTitle(shortcut: "Right ⌥", toggles: false).spoken == "Hold Right ⌥ and speak")
         #expect(HomeTitle(shortcut: "Caps Lock", toggles: true).spoken == "Press Caps Lock and speak")
         #expect(HomeTitle(shortcut: "").spoken == "Dictate from anywhere")
+    }
+
+    @Test(arguments: [false, true]) func homeShortcutDrawsAVisibleKeyBase(dark: Bool) throws {
+        FontRegistry.registerBundledFonts()
+        let size = NSSize(width: 360, height: 64)
+        let heading = HomeHeading(title: HomeTitle()).frame(maxWidth: .infinity, maxHeight: .infinity).background(DesignPalette.panel)
+        let bitmap = SettingsRender.srgb(try SettingsRender.render(heading, dark: dark, size: size))
+        let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
+        var outlineRed: CGFloat?
+        appearance.performAsCurrentDrawingAppearance {
+            outlineRed = DesignPalette.NS.ink3.usingColorSpace(.sRGB)?.redComponent
+        }
+        let outline = try #require(outlineRed)
+        let scale = CGFloat(bitmap.pixelsWide) / size.width
+        let minimum = Int(18 * scale)
+        let hasKeyBase = (0..<bitmap.pixelsHigh).contains { y in
+            var run = 0
+            return (0..<bitmap.pixelsWide).contains { x in
+                guard let color = bitmap.colorAt(x: x, y: y) else { return false }
+                run = abs(color.redComponent - outline) < 0.025 ? run + 1 : 0
+                return run >= minimum
+            }
+        }
+        #expect(hasKeyBase)
     }
 
     private func seeded(_ count: Int, at url: URL, now: Date) throws -> TranscriptStore {
@@ -281,7 +296,7 @@ import Testing
         extras.distinctApps = 3
         extras.thirdAppDay = "2026-09-30"
         let fixed = extras
-        await stats.achievements.refresh(snapshot: snapshot, now: instant, timeZone: zone) { _ in fixed }
+        await stats.achievements.refresh(snapshot: snapshot, now: instant, timeZone: zone) { fixed }
         return stats
     }
 

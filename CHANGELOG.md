@@ -9,6 +9,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-01
+
+### Added
+
+- On Mac, narrow Home's history to today, a week, a month or dates you pick, and type an English question to find the takes with its words.
+- iCloud sync on Mac, off by default, in builds with iCloud set up. It keeps your spellings, phrases, transforms, Style rules and many settings the same on your Macs through your private iCloud. History, audio, stats and trophies don't sync.
+- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Make notes on the transcript writes a summary and action items with the Thorough model, on your Mac. The transcript and notes are saved, and the Meetings menu opens earlier ones. Delete meeting removes one, and Clear history removes them all.
+- Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript. Names given to a meeting's speakers are saved with the meeting.
+
+### Changed
+
+- On Mac, Settings is shorter. The Advanced page is always there, and one Show trophies switch replaces two. The typing speed test, Lowercase sentence starts and Drop the final period are gone. What you'd already chosen or measured still applies.
+- On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.
+- Home keeps Copy visible and puts other take actions in a three-dot menu. Style and custom transforms also have row menus.
+- The Home shortcut looks like a key. Setup’s progress line ends at the current step. Stats groups have consistent spacing, Stats sections sit on light backgrounds of matching height, and import windows put the filename below the title.
+- Buttons use sentence case inside windows. The Glass countdown is easier to see on light backgrounds. Hi-Fi marks errors in red above the display, and failed edits are easier to distinguish from prompts to select text.
+
+- Soft speech on Mac is typed more often, including after a click or a knock. A TV or another person about as loud as soft speech can be typed too. Very soft speech is still left out. A take too soft to pass the old check never sends by itself, unless a few loud clicks come before it.
+- The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
+- `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
+- `mouthtype --help` says which commands need automation on and how to turn it on.
+- The website has its own page-not-found page, and the docs one links to the docs home and search.
+- On Mac, saved spoken phrases are now called phrases (New phrase, Edit phrase, Delete phrase, Reload phrases) and New transform makes an AI one. Transcribe Audio File is now Transcribe File, and clicking the "Automation is off" notice opens the automation guide.
+
+### Fixed
+
+- If Delete from iCloud fails, turning sync back on no longer replaces a local edit with the old iCloud copy.
+- Clear finished leaves meetings on the list while Mouthtype is making notes.
+- Opening the Meetings menu takes less work with a large archive. Home checks saved recordings for expired text in batches.
+
+- Dropping a changed meeting recording into Transcribe File now asks before replacing speaker names, including ones you’re still typing.
+- Pausing history during a meeting recording, transcription or notes now keeps that result out of saved history even if you resume before it finishes. Mouthtype recovers interrupted recordings without automatically saving their transcripts.
+- On Mac, a knock or other short loud sound no longer makes Mouthtype drop the quiet words around it.
+- On Mac, a damaged vocabulary file in the Parakeet speech model could stop dictation until you deleted the model. Mouthtype now downloads that file again by itself.
+- On Mac, new trophies keep their New tag until you scroll to them in Stats.
+- On Mac, a take Mouthtype ties to a password field no longer has its audio or words written to disk while it's being processed. One that still goes into a field keeps its text in History, now with no recording to play or transcribe again. If the field is only spotted when you let go, the recording's in-progress copy is on disk until then. What a crash leaves of any password take is now cleared as soon as History opens, even if the speech model won't load.
+- On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
+- On Mac, a mouse button press now stops a hands-free take while you're still holding Fn or your shortcut.
+- On Mac, with Caps Lock as your shortcut, double-tapping the mouse button now starts hands-free recording.
+- On Mac without Accessibility, Escape on its own now cancels a take when your shortcut is Escape with Command, Option or Control.
+- On Mac, spoken send phrases you've typed are saved when you leave the page or turn spoken send off.
+- On Mac, importing a settings file that shows your trophies no longer marks them all as seen.
+- On Mac, if your word list is busy when you undo a spelling suggestion, you get the full time to try again.
+- On Mac, a learned correction that couldn't be saved because your word list was busy can be offered again without an hour's wait.
+- On Mac, an app that comes under two IDs, such as Microsoft Teams, can't end up in two Style contexts when you add it to one.
+- On Mac, Style instructions you're still typing stay when the saved ones change somewhere else.
+- On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
+- On Mac, the words of a failed take could still be copied from Home after they expired, if the window stayed open.
+- On Mac, the recording clock no longer crowds the buttons or the level meter at ten minutes, and the Hi-Fi padlock stays up while a locked take keeps recording.
+- On Mac, long messages on the recording bar stay readable to the end with Reduce Motion on, and a long error no longer bends the light Matrix screen.
+- The website's speed test no longer runs your typed words off the card, and an old error clears when you start again.
+- `mouthtype transcribe` now names the file it can't open and says whether it's missing or you lack permission.
+- The history and storage note on Mac said new limits applied at the next launch. They also apply about every six hours, and the note now says so.
+- A failed dictionary export on Mac showed a success checkmark. It now shows an error.
+- Setup and the microphone test on Mac now say what's wrong with the microphone and what to do, instead of a raw system error.
+- The microphone settings on Mac said a device change during a take cancels it. Recording stops there, what was recorded is kept, and you're asked whether to insert it.
+- AI transforms on Mac now tell you to choose and download the Thorough model. The old message could send you to the wrong download.
+- On Mac, the confirm button for deleting a take on Home now has the same spoken name as its label, so Voice Control can press it.
+- Serious problems and errors on Mac are now one readable red, and faint labels, bars and buttons are easier to see and read.
+- On Mac, failed stats can be tried again, a search on Home that finds nothing can be cleared, and a mistyped website address no longer locks the Style page.
+- On Mac, several windows no longer clip, crowd or repeat themselves, including Setup, Transform Selection and Transcribe Audio File.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added
@@ -534,7 +596,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/CodesWhat/mouthtype/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/CodesWhat/mouthtype/compare/v0.13.8...v0.14.0
 [0.13.8]: https://github.com/CodesWhat/mouthtype/compare/v0.13.7...v0.13.8
 [0.13.7]: https://github.com/CodesWhat/mouthtype/compare/v0.13.6...v0.13.7

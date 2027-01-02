@@ -162,7 +162,7 @@ private struct FlowEngine: Transcriber {
         #expect(flow.model.interceptShortcut(.pressed(at: 1), recording: false))
         #expect(flow.model.shortcutPressed && flow.model.canContinue)
         #expect(flow.model.interceptShortcut(.released(at: 2), recording: false))
-        #expect(flow.announcer.lines.last == "Fn works.")
+        #expect(flow.announcer.lines.last == "Your shortcut works")
         // A take already recording still gets its keys.
         #expect(!flow.model.interceptShortcut(.pressed(at: 3), recording: true))
         #expect(!flow.model.interceptShortcut(.released(at: 4), recording: true))

@@ -62,14 +62,20 @@ struct SettingsImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: reading.enlarged ? 18 : 14) {
-            HStack(alignment: .top) {
-                DesignEyebrow(transfer.fileName.isEmpty ? "Import settings" : "Import settings \u{00B7} \(ShownText.line(transfer.fileName))")
-                Spacer(minLength: 12)
-                DesignCloseButton(label: transfer.result == nil ? "Close without importing" : "Close") { transfer.cancelImport() }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top) {
+                    Text(transfer.result == nil ? "Import settings" : "Imported")
+                        .font(DesignFont.serif(reading.enlarged ? 30 : 24)).foregroundStyle(DesignPalette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 12)
+                    DesignCloseButton(label: transfer.result == nil ? "Close without importing" : "Close") { transfer.cancelImport() }
+                }
+                if !transfer.fileName.isEmpty {
+                    Text(ShownText.line(transfer.fileName))
+                        .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
             }
-            Text(transfer.result == nil ? "Import settings." : "Imported.")
-                .font(DesignFont.serif(reading.enlarged ? 30 : 24)).foregroundStyle(DesignPalette.ink)
-                .accessibilityAddTraits(.isHeader)
             if let result = transfer.result {
                 done(result)
             } else {
@@ -127,7 +133,7 @@ struct SettingsImportView: View {
             }
         }
         var rows = section("Settings that will change", changes, count: plan.changes.count)
-        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
+        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", favored while recognizing" : "")") })
         rows += section("New phrases", plan.phrases.map { .entry(ShownText.line($0.trigger), ShownText.block($0.expansion)) })
         rows += section("Kept as they are", plan.kept.map { entry($0.label, $0.reason) })
         rows += section("Skipped", plan.skipped.map { entry($0.label, $0.reason) })
@@ -167,7 +173,8 @@ struct SettingsImportView: View {
     @ViewBuilder private func view(_ row: Row, first: Bool) -> some View {
         switch row {
         case .header(let title):
-            DesignEyebrow(title).padding(.top, first ? 0 : 6)
+            Text(title).font(DesignFont.sans(reading.detail, .medium)).accessibilityAddTraits(.isHeader)
+                .padding(.top, first ? 0 : 6)
         case .entry(let title, let detail):
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
@@ -200,7 +207,7 @@ struct SettingsImportView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text(transfer.result == nil ? "Nothing changes until you import." : "")
+            Text(footnote)
                 .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -214,6 +221,9 @@ struct SettingsImportView: View {
             }
         }
     }
+
+    /// Only said while there's something to import.
+    var footnote: String { transfer.canImport ? "Nothing changes until you import." : "" }
 
     private func line(_ text: String, color: Color) -> some View {
         Text(text).font(DesignFont.sans(reading.detail)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
